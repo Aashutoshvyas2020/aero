@@ -1,0 +1,112 @@
+[
+  {
+    "id": "sprint10",
+    "title": "10m Sprint",
+    "attribute": "speed",
+    "equipment": "Cones, stopwatch or timing system",
+    "instructions": "Sprint 10 m from a standing start. Complete three attempts with full recovery between each. Record all three times; the fastest counts to the nearest hundredth of a second.",
+    "unit": "s",
+    "protocolVersion": 1,
+    "lowerIsBetter": true
+  },
+  {
+    "id": "sprint20",
+    "title": "20m Sprint",
+    "attribute": "speed",
+    "equipment": "Cones, stopwatch or timing system",
+    "instructions": "Sprint 20 m from a standing start. Complete three attempts and record all three times. The fastest time counts.",
+    "unit": "s",
+    "protocolVersion": 1,
+    "lowerIsBetter": true
+  },
+  {
+    "id": "juggling",
+    "title": "Both Foot Juggling",
+    "attribute": "ballControl",
+    "equipment": "Soccer ball",
+    "instructions": "Juggle using both feet only. The ball must not touch the ground or any other body part. Record your highest consecutive touch count.",
+    "unit": "touches",
+    "protocolVersion": 1,
+    "lowerIsBetter": false
+  },
+  {
+    "id": "coneSlalom",
+    "title": "Cone Dribbling Slalom",
+    "attribute": "ballControl",
+    "equipment": "Soccer ball, six cones, stopwatch",
+    "instructions": "Place six cones in a straight line, 2 m apart. Dribble through the cones as quickly as possible. Complete two attempts. Add 0.25 seconds for each cone touched or knocked over. The faster adjusted time counts.",
+    "unit": "s",
+    "protocolVersion": 1,
+    "lowerIsBetter": true
+  },
+  {
+    "id": "firstTouch",
+    "title": "Directional First Touch",
+    "attribute": "ballControl",
+    "equipment": "Soccer ball, four cones, partner",
+    "instructions": "Mark a five-yard square with a cone at each corner. Have your partner serve the ball from one side. Redirect the ball toward the specified corner with your first touch. Complete 10 attempts to the left and 10 to the right. Record successes on each side; the lower count is your result.",
+    "unit": "successful reps",
+    "protocolVersion": 1,
+    "lowerIsBetter": false
+  },
+  {
+    "id": "longPass",
+    "title": "Long-Pass Target",
+    "attribute": "passing",
+    "equipment": "Soccer ball, cones or markers for target zones",
+    "instructions": "Set three target zones at 30–40 yards. A hit in the 3-yard circle is worth 8 points, the 6-yard circle 4 points, and the 9-yard circle 2 points. A miss is worth 0 points. Take 10 long passes and total the points.",
+    "unit": "points",
+    "protocolVersion": 1,
+    "lowerIsBetter": false
+  },
+  {
+    "id": "mile",
+    "title": "One-Mile Time Trial",
+    "attribute": "physical",
+    "equipment": "Stopwatch, track or measured mile course",
+    "instructions": "Run one mile (1,609 m, about four laps of a standard track) as fast as you can while maintaining a steady pace. Record your total time.",
+    "unit": "s",
+    "protocolVersion": 1,
+    "lowerIsBetter": true
+  },
+  {
+    "id": "wallPassing",
+    "title": "Passing Accuracy (Wall)",
+    "attribute": "passing",
+    "equipment": "Soccer ball, wall, cones or tape",
+    "instructions": "Mark a 1 m-wide target and stand 5 m from the wall. Take 20 passes with your dominant foot. Count only passes that hit the target and record the number out of 20.",
+    "unit": "accurate passes",
+    "protocolVersion": 1,
+    "lowerIsBetter": false
+  },
+  {
+    "id": "targetShooting",
+    "title": "Target Shooting",
+    "attribute": "shooting",
+    "equipment": "Soccer ball, goal, target markers",
+    "instructions": "Take 10 shots from 16.4 m (about 18 yards) at designated target zones. Each zone is about four footsteps wide and is in the top or bottom half of the goal. Count only target hits and record the number out of 10.",
+    "unit": "hits",
+    "protocolVersion": 1,
+    "lowerIsBetter": false
+  },
+  {
+    "id": "weakFootSlalom",
+    "title": "Weak Foot Dribbling Slalom",
+    "attribute": "weakFoot",
+    "equipment": "Soccer ball, six cones, stopwatch",
+    "instructions": "Place six cones in a straight line, 2 m apart. Dribble through the cones as quickly as possible using only your weak foot. Complete two attempts. Add 0.25 seconds for each cone touched or knocked over. The faster adjusted time counts.",
+    "unit": "s",
+    "protocolVersion": 1,
+    "lowerIsBetter": true
+  },
+  {
+    "id": "weakFootWallPassing",
+    "title": "Weak Foot Passing (Wall)",
+    "attribute": "weakFoot",
+    "equipment": "Soccer ball, wall, cones or tape",
+    "instructions": "Mark a 1 m-wide target and stand 5 m from the wall. Take 20 passes using only your weak foot. Count only passes that hit the target and record the number out of 20.",
+    "unit": "accurate passes",
+    "protocolVersion": 1,
+    "lowerIsBetter": false
+  }
+]
