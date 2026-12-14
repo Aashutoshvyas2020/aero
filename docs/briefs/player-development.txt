@@ -1,0 +1,35 @@
+Aero_Feature_UI_References (1).zip
+
+Aero_Feature_UI_References.zip
+
+build it. and also build these: ## 1. Player DNA
+
+Build a player profiling system that analyzes the user's six existing attributes and identifies their natural playing style. Create a library of professional-player-inspired archetypes, such as creative winger, clinical finisher, box-to-box midfielder, and attacking fullback, each represented by a predefined attribute distribution. Calculate similarity using normalized attribute vectors and display the closest matches, their defining characteristics, and the user's relative strengths and weaknesses. Allow users to select an aspirational playing style, which becomes an additional input to the existing training recommendation engine. Clearly distinguish playing-style similarity from actual professional-level ability.
+
+## 2. Career Mode
+
+Introduce a long-term player progression system inspired by FIFA Career Mode, driven entirely by real-world training performance. Generate development objectives based on the player's current OVR, position, attributes, and training history. Include personal records, attribute milestones, OVR targets, achievements, and a chronological career timeline documenting significant improvements. Objectives should dynamically update as players progress, with achievements awarded for measurable accomplishments rather than arbitrary XP accumulation. Career progression should provide a persistent sense of development without interfering with the existing rating calculations.
+
+## 3. Adaptive Weekly Training
+
+Build a personalized weekly training planner that generates sessions using the player's target position, Player DNA, attribute weaknesses, available equipment, preferred training days, and session duration. Distribute relevant drills across the week while accounting for training frequency, intensity, and recovery. Automatically adjust future sessions based on recorded performance, completed workouts, and missed sessions. Allow users to reschedule, substitute, or skip individual drills without invalidating their entire plan. Reuse the existing drill library and recommendation engine rather than creating a parallel training system.
+
+## 4. Scout Report
+
+Generate a comprehensive, visually polished player report using existing performance data. Include the player's OVR, six attributes, radar chart, positional suitability rankings, Player DNA, strongest and weakest attributes, personal records, assessment completeness, and historical progression. Provide concise, deterministically generated observations explaining the player's profile and development opportunities. Allow users to export the report as a shareable, high-resolution image or PDF suitable for sending to coaches, teammates, and friends. Include subtle Aero branding and the assessment date. Clearly communicate that ratings are estimates derived from recorded drills rather than verified match-performance assessments.
+
+## 5. Training Combine
+
+Create a standardized assessment mode that guides players through a structured sequence of existing drills covering all six attributes. Provide equipment requirements, setup instructions, standardized rest periods, attempt limits, and performance recording for each assessment. Upon completion, generate a comprehensive performance report and establish a baseline against which future combines can be compared. Encourage periodic reassessment approximately every 30 days and display improvements in raw performance metrics, individual attributes, OVR, and positional suitability. Preserve previous combine results as independent historical snapshots to enable meaningful comparisons under consistent testing conditions.
+
+## General Technical Requirements
+
+All five features must operate entirely on-device, reuse Aero's existing rating engine and persistence layer, preserve existing user data, and maintain the current visual identity. Avoid unnecessary dependencies, external APIs, authentication, backend infrastructure, and LLM integration. Design the features as interconnected components of a unified player development system rather than isolated additions. 
+
+Use the attached feature specifications and corresponding annotated contact sheets to implement the five new features in Aero.
+
+Treat each screenshot as a component-level UI/UX reference. Follow the annotations identifying which elements to borrow, and combine them into a cohesive experience consistent with Aero's existing interface.
+
+Preserve the current color palette, typography, branding, navigation, rating engine, and local-first architecture. Do not redesign existing screens unnecessarily.
+
+Prioritize excellent visual hierarchy, native interactions, consistent spacing, meaningful data visualization, and minimal interaction friction. The new features should feel like they were designed alongside the existing application, rather than added afterward.
