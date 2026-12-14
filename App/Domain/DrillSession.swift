@@ -59,6 +59,7 @@ struct DrillSession: Identifiable, Codable, Equatable, Sendable {
     self.notes = notes
     self.combineID = combineID
     self.visionVersion = visionVersion
+    try validateVideoSource()
   }
 
   var timingMethod: TimingMethod? {
@@ -66,7 +67,14 @@ struct DrillSession: Identifiable, Codable, Equatable, Sendable {
     return nil
   }
 
+  private func validateVideoSource() throws {
+    if let visionVersion, visionVersion < 1 || (timingMethod != nil && timingMethod != .video) {
+      throw ValidationError.invalidInput("Invalid video measurement source.")
+    }
+  }
+
   func validate(against drill: DrillDefinition) throws {
+    try validateVideoSource()
     guard drill.id == drillID, drill.protocolVersion == protocolVersion else {
       throw ValidationError.incompatibleProtocol
     }

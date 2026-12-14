@@ -15,9 +15,11 @@ struct HomeView: View {
   private var change: Int? {
     guard let score = rating.selectedRating, let role = rating.preferred,
           let cutoff = calendar.date(byAdding: .day, value: -30, to: date),
-          let baseline = history.first(where: { $0.date <= cutoff }),
-          baseline.referenceOnly == rating.referenceOnly, baseline.version == rating.snapshot.version.model,
-          let old = baseline.positions[role] else { return nil }
+          let timingMethod = rating.timingMethod,
+          let baseline = history.first(where: {
+            $0.date <= cutoff && $0.referenceOnly == rating.referenceOnly &&
+            $0.version == rating.snapshot.version.model && $0.timingMethod == timingMethod
+          }), let old = baseline.positions[role] else { return nil }
     return score - old
   }
 

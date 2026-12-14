@@ -170,7 +170,13 @@ enum WeeklyPlanner {
     ).filter { $0.id.isAvailable(with: prefs.equipment) }
     if let requested {
       // Manual changes fix the selection, not the rating or its suggested targets.
-      return requested.compactMap { id in done.contains(id) ? nil : candidates.first { $0.id == id } }
+      var remaining = max(0, prefs.minutes - done.reduce(0) { $0 + $1.minutes })
+      return requested.compactMap { id in
+        guard !done.contains(id), id.minutes <= remaining,
+              let candidate = candidates.first(where: { $0.id == id }) else { return nil }
+        remaining -= id.minutes
+        return candidate
+      }
     }
     var misses = 0
     for offset in 1...7 {

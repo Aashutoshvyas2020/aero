@@ -93,7 +93,9 @@ enum PlayerDNA {
       }
       ranked.append((style, overlap))
     }
-    ranked.sort { $0.overlap > $1.overlap }
+    ranked.sort {
+      $0.overlap == $1.overlap ? $0.style.rawValue < $1.style.rawValue : $0.overlap > $1.overlap
+    }
     return ranked.map { StyleMatch(style: $0.style, percent: Int(($0.overlap * 100).rounded())) }
   }
 }

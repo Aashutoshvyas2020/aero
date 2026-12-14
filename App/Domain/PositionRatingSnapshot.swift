@@ -5,6 +5,7 @@ struct PositionRatingSnapshot: Identifiable, Codable, Equatable, Sendable {
   let date: Date
   let version: String
   let referenceOnly: Bool
+  let timingMethod: TimingMethod?
   let coverage: Int
   let positions: [PositionRole: Int]
   let attributes: [Attribute: Int]
@@ -14,6 +15,7 @@ struct PositionRatingSnapshot: Identifiable, Codable, Equatable, Sendable {
     date = session.performedAt
     version = rating.snapshot.version.model
     referenceOnly = rating.referenceOnly
+    timingMethod = rating.timingMethod
     coverage = rating.records.count
     positions = Dictionary(uniqueKeysWithValues: rating.rankings.map { ($0.role, $0.score.displayed) })
     attributes = rating.scores

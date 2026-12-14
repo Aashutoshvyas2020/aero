@@ -3,6 +3,7 @@ import SwiftUI
 
 @MainActor @Observable
 final class VisionCamera {
+  static let cueDelay = 1.5
   private let capture = Capture()
   private(set) var elapsed = 0.0
   private var rotation: CGFloat = 90
@@ -26,21 +27,25 @@ final class VisionCamera {
   func record(to url: URL, setup: VisionSetup, onReady: @escaping @MainActor () -> Void) async throws {
     elapsed = 0
     let timer = Task {
+      var gaveCue = false
       while !Task.isCancelled {
         if let start = capture.startedAt {
-          elapsed = Date.now.timeIntervalSince(start)
-          if elapsed >= 1.5 { onReady(); break }
+          let duration = start.duration(to: .now).components
+          elapsed = Double(duration.seconds) + Double(duration.attoseconds) / 1e18
+          if !gaveCue && elapsed >= Self.cueDelay {
+            gaveCue = true
+            onReady()
+          }
         }
-        try await Task.sleep(for: .milliseconds(50))
-      }
-      while let start = capture.startedAt {
-        try await Task.sleep(for: .milliseconds(250))
-        elapsed = Date.now.timeIntervalSince(start)
+        try await Task.sleep(for: .milliseconds(gaveCue ? 250 : 50))
       }
     }
     defer { timer.cancel() }
     let limit = setup.drill == .mile ? 3600 : setup.trials > 1 ? 45 : 600
-    try await capture.record(url: url, rotation: rotation, limit: limit)
+    try await withTaskCancellationHandler {
+      try Task.checkCancellation()
+      try await capture.record(url: url, rotation: rotation, limit: limit)
+    } onCancel: { [capture] in capture.stop(close: true) }
   }
 
   func stop() { capture.stop(close: false) }
@@ -63,7 +68,7 @@ private final class Capture: NSObject, AVCaptureFileOutputRecordingDelegate, @un
   private let queue = DispatchQueue(label: "Aero.Vision.Capture")
   private let output = AVCaptureMovieFileOutput()
   private var completion: CheckedContinuation<Void, Error>?
-  @MainActor private(set) var startedAt: Date?
+  @MainActor private(set) var startedAt: ContinuousClock.Instant?
 
   func open(mile: Bool) async throws {
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -82,7 +87,6 @@ private final class Capture: NSObject, AVCaptureFileOutputRecordingDelegate, @un
               throw CameraError.unavailable
             }
             session.addOutput(output)
-            output.connection(with: .video)?.preferredVideoStabilizationMode = .off
             output.minFreeDiskSpaceLimit = 150_000_000
           }
           session.startRunning()

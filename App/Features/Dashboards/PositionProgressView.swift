@@ -105,6 +105,9 @@ struct PositionProgressView: View {
         }
 
         LabeledContent("Model version", value: latest.version)
+        if needsTiming {
+          LabeledContent("Sprint timing", value: latest.timingMethod?.title ?? "Not recorded")
+        }
 
         if points.count > 1 {
           Chart(points) { point in
@@ -122,7 +125,8 @@ struct PositionProgressView: View {
           .accessibilityLabel("\(selectedTitle) rating history, \(points.count) recorded values")
         }
         if recorded.count > points.count {
-          Text("Trend uses the latest model and age group. Other recorded scores remain below.")
+          Text(needsTiming ? "Trends compare the same rating model, age group and sprint timing." :
+                 "Trends compare the same rating model and age group.")
             .font(.footnote).foregroundStyle(AeroTheme.muted)
         }
         DisclosureGroup("All recorded values (\(recorded.count))") {
@@ -133,7 +137,7 @@ struct PositionProgressView: View {
               } label: {
                 VStack(alignment: .leading) {
                   Text(point.date, format: dateFormat.month(.abbreviated).day().year().hour().minute())
-                  Text("Model \(point.version) · \(point.referenceOnly ? "Reference only" : "Ages 16–17")")
+                  Text("Model \(point.version) · \(point.referenceOnly ? "Reference only" : "Ages 16–17") · \(point.timingMethod?.title ?? "No sprint timing")")
                     .font(.caption).foregroundStyle(AeroTheme.muted)
                 }
               }
@@ -162,14 +166,19 @@ struct PositionProgressView: View {
     history.compactMap { snapshot in
       guard snapshot.date <= .now, let value = value(in: snapshot) else { return nil }
       return ProgressPoint(id: snapshot.id, date: snapshot.date, value: value,
-                           version: snapshot.version, referenceOnly: snapshot.referenceOnly)
+                           version: snapshot.version, referenceOnly: snapshot.referenceOnly,
+                           timingMethod: snapshot.timingMethod)
     }
   }
 
+  private var needsTiming: Bool { metric == .position || selectedAttribute == .speed }
+
   private func trendPoints(in recorded: [ProgressPoint], for latest: ProgressPoint) -> [ProgressPoint] {
+    guard !needsTiming || latest.timingMethod != nil else { return [latest] }
     let cutoff = period.days.flatMap { calendar.date(byAdding: .day, value: -$0, to: latest.date) }
-    let matching = recorded.prefix { point in
+    let matching = recorded.filter { point in
       point.version == latest.version && point.referenceOnly == latest.referenceOnly
+        && (!needsTiming || point.timingMethod == latest.timingMethod)
         && (cutoff.map { point.date >= $0 } ?? true)
     }
     return Array(matching.reversed())
@@ -215,4 +224,5 @@ private struct ProgressPoint: Identifiable {
   let value: Int
   let version: String
   let referenceOnly: Bool
+  let timingMethod: TimingMethod?
 }

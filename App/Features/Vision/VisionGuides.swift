@@ -50,7 +50,7 @@ extension VisionSetup {
     case .firstTouch: "Stand in a 5 yd square. Have a partner serve 10 balls for each corner."
     case .wallPassing: "Stand 5 m back. Pass 20 times with your strong foot at a 1 m target."
     case .weakFootWallPassing: "Stand 5 m back. Pass 20 times with your weak foot at a 1 m target."
-    case .targetShooting: "Mark one high or low target. Shoot from 16.4 m away."
+    case .targetShooting: "Mark a high or low target four steps wide. Shoot from 16.4 m away."
     case .longPass: "Mark 3, 6 and 9 yd rings. Pass from 30–40 yd away."
     case .mile: "Start and finish at the same line. Choose how many times you’ll come back past it."
     }
@@ -58,7 +58,8 @@ extension VisionSetup {
 
   var placement: String {
     switch drill {
-    case .sprint10, .sprint20, .coneSlalom, .weakFootSlalom: "Set the phone sideways, facing the whole lane."
+    case .sprint10, .sprint20: "Set the phone sideways, facing the whole lane."
+    case .coneSlalom, .weakFootSlalom: "Face the middle cone pair from the side. Keep all six cones in view."
     case .juggling: "Face the phone. Keep your feet and the ball in view."
     case .firstTouch: "Show both corners. Keep only the receiver in view."
     case .wallPassing, .weakFootWallPassing: "Show your feet and the wall from the side."
@@ -70,12 +71,12 @@ extension VisionSetup {
 
   var alignment: String {
     switch drill {
-    case .sprint10, .sprint20: "Drag the lines to the start and finish."
+    case .sprint10, .sprint20: "Drag each dot to line up the start and finish."
     case .coneSlalom, .weakFootSlalom: "Drag the dots onto the first and last cones."
     case .firstTouch: "Put a dot on each receiving corner."
     case .wallPassing, .weakFootWallPassing, .targetShooting: "Fit the box to your target."
     case .longPass: "Match the middle and outside edge."
-    case .mile: "Drag the line to your finish."
+    case .mile: "Drag the dot to line up your finish."
     case .juggling: placement
     }
   }
@@ -85,7 +86,7 @@ extension VisionSetup {
     case .juggling, .mile: true
     case .wallPassing, .weakFootWallPassing, .targetShooting:
       abs(first.x - second.x) > 0.025 && abs(first.y - second.y) > 0.025
-    case .longPass: first.distance(to: second) > 0.04
+    case .longPass: imageDistance(first, second) > 0.04
     case .firstTouch: second.x - first.x > 0.05
     default: abs(first.x - second.x) > 0.12
     }
@@ -111,13 +112,16 @@ struct VisionGuides: View {
             path.addRect(bounds)
             context.fill(path, with: .color(AeroTheme.actionFill.opacity(0.16)))
           case .longPass:
-            let radius = setup.first.distance(to: setup.second)
+            let radius = hypot(a.x - b.x, a.y - b.y)
             for factor in [1.0, 2.0 / 3, 1.0 / 3] {
-              let w = radius * factor * size.width, h = radius * factor * size.height
-              path.addEllipse(in: CGRect(x: a.x - w, y: a.y - h, width: 2 * w, height: 2 * h))
+              let r = radius * factor
+              path.addEllipse(in: CGRect(x: a.x - r, y: a.y - r, width: 2 * r, height: 2 * r))
             }
           case .firstTouch:
-            for point in [a, b] { path.addEllipse(in: CGRect(x: point.x - 21, y: point.y - 21, width: 42, height: 42)) }
+            let r = setup.cornerRadius * size.height
+            for point in [a, b] {
+              path.addEllipse(in: CGRect(x: point.x - r, y: point.y - r, width: 2 * r, height: 2 * r))
+            }
           case .coneSlalom, .weakFootSlalom:
             for i in 1...4 {
               let ratio = CGFloat(i) / 5

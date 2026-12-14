@@ -18,6 +18,16 @@ struct VisionSetup: Sendable, Equatable {
   var second = FieldPoint(0.85, 0.75)
   var laps = 1
   var leftFoot: Bool?
+  var aspectRatio = 1.0
+
+  // Field coordinates are fractions of different axes. Measure circles in frame heights.
+  func imageDistance(_ a: FieldPoint, _ b: FieldPoint) -> Double {
+    hypot((a.x - b.x) * aspectRatio, a.y - b.y)
+  }
+
+  var cornerRadius: Double {
+    min(max(imageDistance(first, second) * 0.12, 0.012), 0.08)
+  }
 }
 
 struct VisionFrame: Sendable {

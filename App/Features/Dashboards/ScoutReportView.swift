@@ -382,8 +382,12 @@ private struct ScoutReportContent: View {
               Text(drill?.title ?? id.rawValue)
                 .font(.subheadline.weight(.medium))
                 .fixedSize(horizontal: false, vertical: true)
-              Text(drill?.attribute.title ?? "Drill result")
-                .font(.caption).foregroundStyle(AeroTheme.muted)
+              if let timing = rating.timingMethod, id == .sprint10 || id == .sprint20 {
+                Text("\(timing.title) timing").font(.caption).foregroundStyle(AeroTheme.muted)
+              } else {
+                Text(drill?.attribute.title ?? "Drill result")
+                  .font(.caption).foregroundStyle(AeroTheme.muted)
+              }
             }
             Spacer(minLength: 8)
             Text(drill.map { "\($0.formattedResult(record.best)) \($0.unit)" } ?? "—")
@@ -412,8 +416,12 @@ private struct ScoutReportContent: View {
               .font(.subheadline)
             Spacer()
             if let role = preferredRole, let score = entry.positions[role] {
-              Text("\(role.rawValue) \(score)")
-                .font(.subheadline.monospacedDigit().weight(.semibold))
+              VStack(alignment: .trailing, spacing: 2) {
+                Text("\(role.rawValue) \(score)")
+                  .font(.subheadline.monospacedDigit().weight(.semibold))
+                Text(entry.timingMethod?.title ?? "Timing not recorded")
+                  .font(.caption).foregroundStyle(AeroTheme.muted)
+              }
             } else {
               Text("\(entry.coverage)/\(DrillID.allCases.count) drills")
                 .font(.subheadline.monospacedDigit())

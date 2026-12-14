@@ -87,11 +87,12 @@ struct TrainingResultsView: View {
 
   private func assessmentCard(before: AeroRating, after: AeroRating) -> some View {
     let role = after.preferred ?? after.rankings.first?.role
+    let timingMethodsMatch = before.timingMethod == after.timingMethod
     let previous = before.scores
     let current = after.scores
     return VStack(alignment: .leading, spacing: 14) {
       if let role, let newOverall = after.rankings.first(where: { $0.role == role })?.score.displayed {
-        let old = before.rankings.first(where: { $0.role == role })?.score.displayed
+        let old = timingMethodsMatch ? before.rankings.first(where: { $0.role == role })?.score.displayed : nil
         Text("OVERALL RATING")
           .font(.caption.bold()).tracking(1)
           .foregroundStyle(AeroTheme.muted)
@@ -143,12 +144,19 @@ struct TrainingResultsView: View {
         }
       }
 
+      if !timingMethodsMatch {
+        Text("Overall and speed changes are hidden because sprint timing methods do not match.")
+          .font(.footnote)
+          .foregroundStyle(AeroTheme.muted)
+      }
+
       Divider()
 
       Text("ATTRIBUTE CHANGES")
         .font(.caption.bold()).tracking(1)
         .foregroundStyle(AeroTheme.muted)
       ForEach(Attribute.allCases) { attribute in
+        let prior = attribute == .speed && !timingMethodsMatch ? nil : previous[attribute]
         HStack(spacing: 10) {
           Circle()
             .fill(attribute.tint)
@@ -158,7 +166,7 @@ struct TrainingResultsView: View {
             .font(.subheadline.weight(.medium))
             .foregroundStyle(AeroTheme.text)
           Spacer(minLength: 4)
-          Text(previous[attribute].map(String.init) ?? "—")
+          Text(prior.map(String.init) ?? "—")
           Image(systemName: "arrow.right")
             .font(.caption.weight(.semibold))
             .foregroundStyle(AeroTheme.muted)
@@ -170,7 +178,7 @@ struct TrainingResultsView: View {
         .font(.subheadline.monospacedDigit())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(attribute.title)
-        .accessibilityValue("Before \(previous[attribute].map(String.init) ?? "not rated"), after \(current[attribute].map(String.init) ?? "not rated")")
+        .accessibilityValue("Before \(prior.map(String.init) ?? "not rated"), after \(current[attribute].map(String.init) ?? "not rated")")
       }
     }
     .aeroCard()

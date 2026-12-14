@@ -196,6 +196,7 @@ private struct FieldDrill: View {
   @State private var started: ContinuousClock.Instant?
   @State private var manualTime = ""
   @State private var previousIdleSetting = false
+  @State private var confirmsDiscardVideoSeries = false
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.locale) private var locale
 
@@ -235,6 +236,10 @@ private struct FieldDrill: View {
           Button(step.videoSeries == nil ? "Use camera" : "Continue video runs", systemImage: "camera.fill", action: video)
             .buttonStyle(AeroButtonStyle())
         }
+        if step.videoSeries != nil {
+          Button("Discard camera runs", role: .destructive) { confirmsDiscardVideoSeries = true }
+            .font(.subheadline).frame(minHeight: 44)
+        }
         if !videoOnly && !finishedTiming {
           if electronicSprint {
             Button(step.times.isEmpty ? "Save Electronic Attempt" : "Save Attempt \(step.times.count + 1)") {
@@ -272,6 +277,15 @@ private struct FieldDrill: View {
       .background(Color(white: 0.09).ignoresSafeArea(edges: .bottom))
     }
     .sensoryFeedback(.impact, trigger: started != nil)
+    .confirmationDialog("Discard unfinished camera runs?", isPresented: $confirmsDiscardVideoSeries, titleVisibility: .visible) {
+      Button("Discard camera runs", role: .destructive) {
+        if restBetweenTrials { step.recovery = step.videoSeries?.recovery }
+        step.videoSeries = nil
+      }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text("You’ll lose the runs you confirmed for this unfinished drill. Saved results stay in your history.")
+    }
     .onChange(of: started != nil) { _, active in timing = active }
     .onAppear {
       previousIdleSetting = UIApplication.shared.isIdleTimerDisabled

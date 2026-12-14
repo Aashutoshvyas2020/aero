@@ -69,14 +69,14 @@ enum VisionMovie {
     setup: VisionSetup,
     progress: @escaping @MainActor @Sendable (Double) -> Void
   ) async throws -> VisionEstimate {
-    let asset = AVURLAsset(url: url)
+    let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
     let tracks = try await asset.load(.tracks)
     guard let videoTrack = tracks.first(where: { $0.mediaType == .video }) else {
       throw MovieError.noVideoTrack
     }
-    let preferredTransform = try await videoTrack.load(.preferredTransform)
-    let duration = try await asset.load(.duration).seconds
-    let durationSeconds = duration.isFinite && duration > 0 ? duration : 0
+    let (preferredTransform, range) = try await videoTrack.load(.preferredTransform, .timeRange)
+    let durationSeconds = range.duration.seconds
+    guard range.start.isNumeric, durationSeconds.isFinite, durationSeconds > 0 else { throw MovieError.noFrames }
     try Task.checkCancellation()
     await progress(0)
 
@@ -113,8 +113,6 @@ enum VisionMovie {
     let fullScanStride = max(1, Int((0.35 / interval).rounded()))
     var frames: [VisionFrame] = []
     var track = BallTrack()
-    var firstTimestamp: Double?
-    var latestTimestamp: Double?
     var lastSample: CMSampleBuffer?
     var lastSampleTime: Double?
     var lastAnalyzedTime: Double?
@@ -148,14 +146,10 @@ enum VisionMovie {
       try Task.checkCancellation()
       let presentationTime = CMSampleBufferGetPresentationTimeStamp(sample)
       guard presentationTime.isValid, presentationTime.isNumeric else { continue }
-      let timestamp = presentationTime.seconds
-      guard timestamp.isFinite else { continue }
-      if firstTimestamp == nil { firstTimestamp = timestamp }
-      let time = timestamp - firstTimestamp!
-      guard time.isFinite, time >= 0 else { continue }
-      if let latestTimestamp, time <= latestTimestamp { continue }
+      let time = CMTimeSubtract(presentationTime, range.start).seconds
+      guard time.isFinite, time >= 0, time < durationSeconds else { continue }
+      if let lastSampleTime, time <= lastSampleTime { continue }
 
-      latestTimestamp = time
       lastSample = sample
       lastSampleTime = time
 
@@ -166,12 +160,10 @@ enum VisionMovie {
 
       if time - lastProgressTime >= 0.5 {
         lastProgressTime = time
-        if durationSeconds > 0 {
-          let value = min(0.99, max(lastProgressValue, time / durationSeconds))
-          if value > lastProgressValue {
-            lastProgressValue = value
-            await progress(value)
-          }
+        let value = min(0.99, time / durationSeconds)
+        if value > lastProgressValue {
+          lastProgressValue = value
+          await progress(value)
         }
       }
     }
@@ -220,7 +212,9 @@ enum VisionMovie {
     guard let source = CMSampleBufferGetImageBuffer(sample) else {
       throw MovieError.invalidImage
     }
-    let transformed = CIImage(cvPixelBuffer: source).transformed(by: transform)
+    // AVFoundation measures y down; Core Image measures it up. We rebase the extent below.
+    let uprightTransform = CGAffineTransform(a: transform.a, b: -transform.b, c: -transform.c, d: transform.d, tx: 0, ty: 0)
+    let transformed = CIImage(cvPixelBuffer: source).transformed(by: uprightTransform)
     let extent = transformed.extent.standardized.integral
     guard extent.width.isFinite, extent.height.isFinite,
           extent.width > 0, extent.height > 0 else {

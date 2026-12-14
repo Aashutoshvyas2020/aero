@@ -39,6 +39,7 @@ struct AeroVisionView: View {
   @State private var progress = 0.0
   @State private var countdown = 0
   @State private var importing = false
+  @State private var previewTime = 0.0
   @State private var problem: String?
   @State private var confirmExit = false
   @State private var wasIdleDisabled = false
@@ -67,7 +68,7 @@ struct AeroVisionView: View {
         Button("Close", systemImage: "chevron.down") {
           if stage == .review || stage == .recording || (savedSeries == nil && !series.times.isEmpty) {
             confirmExit = true
-          } else { dismiss() }
+          } else { leave() }
         }
         .labelStyle(.iconOnly).frame(width: 44, height: 44)
         Spacer()
@@ -84,7 +85,10 @@ struct AeroVisionView: View {
     .foregroundStyle(AeroTheme.text)
     .preferredColorScheme(stage == .welcome || stage == .review ? nil : .dark)
     .interactiveDismissDisabled()
-    .task(id: stage) { await perform(stage) }
+    .task(id: stage) { [stage] in
+      guard !Task.isCancelled else { return }
+      await perform(stage)
+    }
     .fileImporter(isPresented: $importing, allowedContentTypes: [.movie]) { selection in
       do { stage = .importing(try selection.get()) }
       catch { problem = error.localizedDescription }
@@ -97,7 +101,7 @@ struct AeroVisionView: View {
       }
     } message: { Text(problem ?? "") }
     .confirmationDialog("Leave this attempt?", isPresented: $confirmExit, titleVisibility: .visible) {
-      Button("Leave attempt", role: .destructive) { dismiss() }
+      Button("Leave attempt", role: .destructive) { leave() }
       Button("Keep going", role: .cancel) {}
     } message: {
       Text(savedSeries == nil ? "This clip and any unfinished runs won’t be saved." : "Only runs you already confirmed will stay in the session.")
@@ -107,13 +111,17 @@ struct AeroVisionView: View {
       UIApplication.shared.isIdleTimerDisabled = true
     }
     .onDisappear {
-      resetClip()
+      // Full-screen replay can cover this view without dismissing the attempt.
+      if stage != .review { resetClip() }
       UIApplication.shared.isIdleTimerDisabled = wasIdleDisabled
+    }
+    .onChange(of: camera.aspectRatio) { _, aspect in
+      if clip == nil { setup.aspectRatio = aspect }
     }
     .onChange(of: scenePhase) { _, newValue in
       guard newValue == .background else { return }
       player.pause()
-      if stage == .recording || stage == .counting || (stage == .align && clip == nil) {
+      if stage == .preparing || stage == .recording || stage == .counting || (stage == .align && clip == nil) {
         resetClip()
         stage = .welcome
         problem = "Recording stopped. Set up again when you’re ready."
@@ -128,7 +136,7 @@ struct AeroVisionView: View {
     case .preparing, .importing, .analyzing:
       VStack(spacing: 18) {
         if stage == .analyzing {
-          Text(setup.timed ? "Finding your time…" : "Checking your touches…").font(.title2.bold())
+          Text(setup.timed ? "Finding your time…" : "Tracking the ball…").font(.title2.bold())
           ProgressView(value: progress).frame(maxWidth: 260).accessibilityLabel("Video analysis")
         } else {
           ProgressView(stage == .preparing ? "Opening camera…" : "Opening video…")
@@ -244,8 +252,20 @@ struct AeroVisionView: View {
       switch stage {
       case .align:
         Text(setup.alignment).font(.headline).multilineTextAlignment(.center)
-        if clip == nil {
+        if let clip {
+          Slider(value: $previewTime, in: 0...clip.duration)
+            .accessibilityLabel("Find a setup frame")
+            .onChange(of: previewTime) { _, seconds in
+              let time = min(seconds, max(0, clip.duration - clip.frameInterval))
+              player.seek(to: CMTime(seconds: clip.offset + time, preferredTimescale: 60_000),
+                          toleranceBefore: .zero, toleranceAfter: .zero)
+            }
+        } else {
           Text("Hold still until you hear “Go”.").font(.subheadline).multilineTextAlignment(.center)
+        }
+        if !setup.validMarkers {
+          Text(setup.drill == .firstTouch ? "Put Left to the left of Right." : "Move the markers farther apart.")
+            .font(.subheadline).multilineTextAlignment(.center)
         }
         Button(clip == nil ? "Start countdown" : "Check video") {
           stage = clip == nil ? .counting : .analyzing
@@ -256,8 +276,14 @@ struct AeroVisionView: View {
         Text("Get in position").font(.headline)
         Button("Cancel") { speech.stopSpeaking(at: .immediate); stage = .align }.frame(minHeight: 44)
       case .recording:
-        Text(Duration.seconds(camera.elapsed).formatted(.time(pattern: .minuteSecond)))
-          .font(.largeTitle.monospacedDigit().bold()).accessibilityLabel("Recording time")
+        if camera.elapsed < VisionCamera.cueDelay {
+          Text("Hold still").font(.title.bold())
+        } else if camera.elapsed < VisionCamera.cueDelay + 2 {
+          Text("Go!").font(.largeTitle.bold())
+        } else {
+          Text(Duration.seconds(camera.elapsed).formatted(.time(pattern: .minuteSecond)))
+            .font(.largeTitle.monospacedDigit().bold()).accessibilityLabel("Recording time")
+        }
         Button("Stop", systemImage: "stop.fill") { camera.stop() }.buttonStyle(AeroButtonStyle())
       default: EmptyView()
       }
@@ -272,6 +298,7 @@ struct AeroVisionView: View {
       case .preparing:
         try await camera.prepare(for: setup)
         try Task.checkCancellation()
+        setup.aspectRatio = camera.aspectRatio
         stage = .align
       case .counting:
         for second in (1...8).reversed() {
@@ -297,9 +324,15 @@ struct AeroVisionView: View {
         let loaded = try await VisionClip(url: url)
         try Task.checkCancellation()
         clip = loaded
+        setup.aspectRatio = loaded.aspect
+        previewTime = 0
         pending = nil
         player.isMuted = true
         player.replaceCurrentItem(with: AVPlayerItem(url: url))
+        if loaded.offset > 0 {
+          await player.seek(to: CMTime(seconds: loaded.offset, preferredTimescale: 60_000))
+          try Task.checkCancellation()
+        }
         stage = operation == .recording ? .analyzing : .align
       case .analyzing:
         guard let clip else { return }
@@ -327,6 +360,11 @@ struct AeroVisionView: View {
     let cue = AVSpeechUtterance(string: text)
     cue.voice = AVSpeechSynthesisVoice(language: "en-US")
     speech.speak(cue)
+  }
+
+  private func leave() {
+    resetClip()
+    dismiss()
   }
 
   private func resetClip() {
@@ -360,7 +398,7 @@ struct AeroVisionView: View {
       try store.saveSession(session)
       savedSeries?.wrappedValue = nil
       onSave(session)
-      dismiss()
+      leave()
     } catch {
       problem = error.localizedDescription
     }

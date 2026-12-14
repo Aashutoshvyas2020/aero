@@ -65,6 +65,16 @@ struct WeeklyPlannerChecks {
     precondition(defaultPlan.reduce(0) { $0 + $1.id.minutes } == 15,
                  "Starter drills match the onboarding time estimate")
 
+    var shortened = WeeklyPreferences(weekdays: [2], minutes: 15, equipment: Set(TrainingEquipment.allCases),
+                                      startedAt: monday)
+    shortened.setPlan([.mile, .juggling], for: monday, calendar: calendar)
+    var budgetProfile = profile
+    budgetProfile.weekly = shortened
+    let withinBudget = WeeklyPlanner.recommended(profile: budgetProfile, rating: rating, sessions: [], objective: .current,
+                                                 date: monday, calendar: calendar, on: monday)
+    precondition(withinBudget.map(\.id) == [.mile],
+                 "Saved overrides stay within session length after preferences change")
+
     let lastMonday = try session(.juggling, at: "2026-12-07T10:00:00Z")
     let notMissed = WeeklyPlanner.recommended(profile: profile, rating: rating, sessions: [lastMonday],
                                               objective: .current, date: monday, calendar: calendar)

@@ -49,9 +49,11 @@ struct AeroStoreChecks {
     precondition(restored.history == corrected && restored.sessions.first?.input == revised, "Lost legacy trials or coverage")
     var historical = edited
     var points = historical["history"] as! [[String: Any]]
+    points[0].removeValue(forKey: "timingMethod")
     points[0]["version"] = "0.9"
     historical["history"] = points
     try restored.importData(JSONSerialization.data(withJSONObject: historical))
+    precondition(restored.history.first?.timingMethod == nil, "Legacy snapshots without timing scope must remain readable")
     var correctedBirthDate = restored.profile!
     correctedBirthDate.birthMonth = 2
     try restored.saveProfile(correctedBirthDate)

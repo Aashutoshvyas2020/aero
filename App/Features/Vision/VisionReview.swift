@@ -14,6 +14,9 @@ struct VisionReview: View {
   @State private var editingFinish = false
   @State private var scrubbingTime = 0.0
   @FocusState private var typing: Bool
+  @Environment(\.verticalSizeClass) private var verticalSize
+  @State private var seeking = false
+  @State private var seekID = 0
 
   private var elapsed: Double? {
     guard let start = estimate.start, let finish = estimate.finish,
@@ -24,7 +27,7 @@ struct VisionReview: View {
   private var ready: Bool {
     switch setup.drill {
     case .sprint10, .sprint20, .mile: elapsed != nil
-    case .coneSlalom, .weakFootSlalom: elapsed != nil && valid(estimate.count, upTo: Int.max)
+    case .coneSlalom, .weakFootSlalom: elapsed != nil && valid(estimate.count, upTo: 6)
     case .firstTouch: valid(estimate.count, upTo: 10) && valid(estimate.rightCount, upTo: 10)
     case .longPass: estimate.points.count == 10
     case .wallPassing, .weakFootWallPassing: valid(estimate.count, upTo: 20)
@@ -39,84 +42,114 @@ struct VisionReview: View {
   }
 
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 16) {
-        Text("Check your result").font(AeroTheme.display(.title))
-        VideoPlayer(player: player)
-          .frame(maxWidth: .infinity).aspectRatio(max(clip.aspect, 1.15), contentMode: .fit)
-          .background(.black).clipShape(.rect(cornerRadius: 18))
-          .accessibilityLabel("Attempt replay")
-        if let warning = estimate.warning {
-          Label(warning, systemImage: "exclamationmark.triangle")
-            .font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+    Group {
+      if verticalSize == .compact {
+        HStack(spacing: 0) {
+          replay.padding(.leading, 12).padding(.bottom, 12)
+          ScrollView { controls; actions }
         }
-        VStack(alignment: .leading, spacing: 14) {
-          if setup.timed { timeReview }
-          switch setup.drill {
-          case .coneSlalom, .weakFootSlalom:
-            countEditor("Cones touched", value: $estimate.count)
-            Text("Add 0.25 s for each cone you touched.").font(.footnote).foregroundStyle(AeroTheme.muted)
-          case .juggling: countEditor("Best streak", value: $estimate.count)
-          case .wallPassing, .weakFootWallPassing: countEditor("Hits out of 20", value: $estimate.count, limit: 20)
-          case .targetShooting: countEditor("Hits out of 10", value: $estimate.count, limit: 10)
-          case .firstTouch:
-            countEditor("Left out of 10", value: $estimate.count, limit: 10)
-            countEditor("Right out of 10", value: $estimate.rightCount, limit: 10)
-          case .longPass: passEditor
-          default: EmptyView()
+      } else {
+        ScrollView {
+          VStack(spacing: 0) {
+            replay.aspectRatio(max(clip.aspect, 1.15), contentMode: .fit)
+              .padding(.horizontal, AeroTheme.gutter)
+            controls
           }
-        }.aeroCard()
-        Text("Video estimate · Check the full attempt before you confirm.")
-          .font(.footnote).foregroundStyle(AeroTheme.muted)
+          .frame(maxWidth: 600).frame(maxWidth: .infinity)
+        }.safeAreaInset(edge: .bottom, spacing: 0) { actions }
       }
-      .padding(AeroTheme.gutter).frame(maxWidth: 600).frame(maxWidth: .infinity)
     }
     .scrollDismissesKeyboard(.interactively)
-    .safeAreaInset(edge: .bottom, spacing: 0) {
-      VStack(spacing: 2) {
-        Button(lastTrial ? "Confirm and save" : "Confirm run") {
-          player.pause()
-          confirm(estimate)
-        }.buttonStyle(AeroButtonStyle()).disabled(!ready)
-        Button("Try again", action: retry).font(.headline).frame(minHeight: 44)
-      }
-      .frame(maxWidth: 560).padding(.horizontal, AeroTheme.gutter).padding(.top, 10)
-      .background(AeroTheme.background)
-    }
     .toolbar {
       ToolbarItemGroup(placement: .keyboard) {
         Spacer()
         Button("Done") { typing = false }
       }
     }
-    .task {
-      guard setup.timed else { return }
+    .task(id: adjusting) {
+      guard setup.timed, adjusting else { return }
       while !Task.isCancelled {
         do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
         let current = player.currentTime().seconds - clip.offset
-        if current.isFinite && adjusting { scrubbingTime = min(clip.duration, max(0, current)) }
+        if current.isFinite && !seeking { scrubbingTime = min(clip.duration, max(0, current)) }
       }
     }
     .onAppear {
       if setup.timed && elapsed == nil { adjusting = true }
-      pass = min(estimate.points.count, 9)
-      seek(estimate.start ?? estimate.events.first ?? 0)
+      if setup.drill != .longPass { seek(estimate.start ?? max(0, (estimate.events.first ?? 0) - 0.5)) }
     }
+  }
+
+  private var replay: some View {
+    VideoPlayer(player: player)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(.black).clipShape(.rect(cornerRadius: 18))
+      .accessibilityLabel("Attempt replay")
+  }
+
+  private var controls: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text("Check your result").font(AeroTheme.display(.title))
+      if let warning = estimate.warning {
+        Label(warning, systemImage: "exclamationmark.triangle")
+          .font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+      }
+      VStack(alignment: .leading, spacing: 14) {
+        if setup.timed { timeReview }
+        switch setup.drill {
+        case .coneSlalom, .weakFootSlalom:
+          countEditor("Cones touched", value: $estimate.count, limit: 6)
+          Text("Aero adds 0.25 s per cone.").font(.footnote).foregroundStyle(AeroTheme.muted)
+        case .juggling: countEditor("Best streak", value: $estimate.count)
+        case .wallPassing, .weakFootWallPassing: countEditor("Hits out of 20", value: $estimate.count, limit: 20)
+        case .targetShooting: countEditor("Hits out of 10", value: $estimate.count, limit: 10)
+        case .firstTouch:
+          countEditor("Left out of 10", value: $estimate.count, limit: 10)
+          countEditor("Right out of 10", value: $estimate.rightCount, limit: 10)
+        case .longPass: passEditor
+        default: EmptyView()
+        }
+      }.aeroCard()
+      Text("Video estimate · Check the full attempt before you confirm.")
+        .font(.footnote).foregroundStyle(AeroTheme.muted)
+    }
+    .padding(AeroTheme.gutter)
+  }
+
+  private var actions: some View {
+    VStack(spacing: 2) {
+      Button(lastTrial ? "Confirm and save" : "Confirm run") {
+        player.pause()
+        confirm(estimate)
+      }.buttonStyle(AeroButtonStyle()).disabled(!ready)
+      Button("Try again", action: retry).font(.headline).frame(minHeight: 44)
+    }
+    .frame(maxWidth: 560).padding(.horizontal, AeroTheme.gutter).padding(.top, 10)
+    .background(AeroTheme.background)
   }
 
   private func countEditor(_ label: String, value: Binding<Int?>, limit: Int = .max) -> some View {
     VStack(alignment: .leading, spacing: 6) {
       Text(label).font(.subheadline.weight(.semibold)).foregroundStyle(AeroTheme.muted)
       HStack(spacing: 14) {
-        TextField("—", value: value, format: .number.grouping(.never))
-          .keyboardType(.numberPad).focused($typing)
-          .font(.largeTitle.monospacedDigit().bold()).accessibilityLabel(label)
+        TextField("—", text: Binding(
+          get: { value.wrappedValue?.formatted(.number.grouping(.never)) ?? "" },
+          set: { text in
+            value.wrappedValue = text.allSatisfy(\.isWholeNumber)
+              ? try? Int(text, format: .number.grouping(.never), lenient: false) : nil
+          }
+        ))
+        .keyboardType(.numberPad).focused($typing)
+        .font(.largeTitle.monospacedDigit().bold()).accessibilityLabel(label)
         Stepper(label) {
           if (value.wrappedValue ?? 0) < limit { value.wrappedValue = (value.wrappedValue ?? 0) + 1 }
         } onDecrement: {
           value.wrappedValue = max(0, (value.wrappedValue ?? 1) - 1)
         }
         .labelsHidden().accessibilityValue(value.wrappedValue.map(String.init) ?? "Not set")
+      }
+      if let count = value.wrappedValue, count > limit {
+        Text("Enter 0 to \(limit).").font(.footnote).foregroundStyle(AeroTheme.accent)
       }
     }
   }
@@ -182,7 +215,7 @@ struct VisionReview: View {
             guard current.isFinite else { return }
             if editingFinish { estimate.finish = max(0, min(clip.duration, current)) }
             else { estimate.start = max(0, current); editingFinish = true }
-          }.buttonStyle(.bordered).frame(minHeight: 44)
+          }.buttonStyle(.bordered).frame(minHeight: 44).disabled(seeking)
           if elapsed == nil {
             Text("Choose a start, then a later finish.").font(.footnote)
           }
@@ -200,6 +233,12 @@ struct VisionReview: View {
     player.pause()
     scrubbingTime = min(max(0, clip.duration - clip.frameInterval), max(0, seconds))
     let time = CMTime(seconds: clip.offset + scrubbingTime, preferredTimescale: 60_000)
-    player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+    seekID += 1
+    seeking = true
+    player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [seekID] _ in
+      Task { @MainActor in
+        if seekID == self.seekID { seeking = false }
+      }
+    }
   }
 }

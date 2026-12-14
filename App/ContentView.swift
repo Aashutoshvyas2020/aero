@@ -40,10 +40,7 @@ struct ContentView: View {
     .sensoryFeedback(.success, trigger: setupCompletions)
     .preferredColorScheme(appearance.colorScheme)
     .task {
-      if startup == nil {
-        VisionClip.clearInterruptedRecordings()
-        openStore()
-      }
+      if startup == nil { openStore() }
     }
   }
 

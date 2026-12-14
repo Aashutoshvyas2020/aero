@@ -40,6 +40,9 @@ struct CombineChecks {
     let changedTiming = try result(id: UUID(), date: baselineDate.addingTimeInterval(30 * 86_400), method: .electronic,
                                   profile: profile, catalog: catalog)
     precondition(!changedTiming.isCompatible(with: baseline), "Hand and electronic sprint results cannot be compared")
+    let videoTiming = try result(id: UUID(), date: baselineDate.addingTimeInterval(30 * 86_400), method: .video,
+                                 profile: profile, catalog: catalog)
+    precondition(!videoTiming.isCompatible(with: baseline), "Video and hand-timed sprint results cannot be compared")
     let third = try result(id: UUID(), date: baselineDate.addingTimeInterval(60 * 86_400), method: .handTimed,
                            profile: profile, catalog: catalog)
     precondition(third.baseline(in: [third, changedTiming, followUp, baseline]) == baseline)
@@ -58,14 +61,24 @@ struct CombineChecks {
     let inconsistent = try JSONDecoder().decode(CombineResult.self, from: JSONSerialization.data(withJSONObject: malformed))
     precondition(!inconsistent.isValid(catalog: catalog), "Changed summary values cannot disagree with raw trials")
 
-    let oldRunData = Data("{\"id\":\"\(UUID().uuidString)\",\"target\":null,\"steps\":[],\"rest\":null}".utf8)
+    let oldStepID = UUID()
+    let oldRunData = Data("{\"id\":\"\(UUID().uuidString)\",\"target\":null,\"steps\":[{\"id\":\"\(oldStepID)\",\"drill\":\"juggling\"}],\"rest\":null}".utf8)
     let oldRun = try JSONDecoder().decode(TrainingRun.self, from: oldRunData)
-    precondition(!oldRun.isCombine && oldRun.steps.isEmpty, "Previously saved ordinary runs still decode")
+    precondition(!oldRun.isCombine && oldRun.steps.count == 1 && oldRun.steps[0].times.isEmpty,
+                 "Previously saved ordinary runs resume when newer step fields are absent")
     let combineRun = TrainingRun(combineID: UUID(), timingMethod: .handTimed)
     precondition(combineRun.isCombine && combineRun.steps.map(\.drill) == DrillID.allCases,
                  "Combine runs always use the full canonical drill sequence")
     precondition(combineRun.steps.first(where: { $0.drill == .sprint10 })?.trials == 3,
                  "Sprint attempts retain their standard trial limit")
+    var partialVideoRun = TrainingRun(combineID: UUID(), timingMethod: .video)
+    let slalomIndex = partialVideoRun.steps.firstIndex { $0.drill == .coneSlalom }!
+    partialVideoRun.steps[slalomIndex].videoSeries = VisionSeries(
+      times: [10.25], penalties: [1], recovery: RecoveryClock(duration: 120, at: baselineDate))
+    let resumedVideoRun = try JSONDecoder().decode(TrainingRun.self, from: JSONEncoder().encode(partialVideoRun))
+    precondition(resumedVideoRun == partialVideoRun
+                 && resumedVideoRun.steps[slalomIndex].videoSeries?.recovery?.remaining(at: baselineDate.addingTimeInterval(30)) == 90,
+                 "Partial camera runs and their recovery clock survive resume")
 
     print("Combine checks passed.")
   }

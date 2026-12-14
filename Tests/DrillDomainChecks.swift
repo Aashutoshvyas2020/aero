@@ -12,6 +12,8 @@ struct DrillDomainChecks {
     try checks.checkCalculations()
     checks.checkInvalidInputs()
     try checks.checkBests()
+    try checks.checkVideoReview()
+    checks.checkTracking()
     try checks.checkImportedSessions()
     try checkBadCatalogs(at: url)
     try checkProfile()
@@ -71,6 +73,55 @@ struct DrillDomainChecks {
     for (id, input) in cases {
       reject("\(id): \(input)") { _ = try session(id, input) }
     }
+  }
+
+  private func checkVideoReview() throws {
+    let sprint = drill(.sprint10)
+    let series = VisionSeries(times: [2.4, 2.1, 2.3])
+    let input = try VisionEstimate().input(for: .sprint10, series: series)
+    let video = try DrillSession(drill: sprint, performedAt: .distantPast, input: input, visionVersion: 1)
+    let hand = try session(.sprint10, .sprint(times: [1.8, 2, 2], method: .handTimed))
+    precondition(sprint.personalBest(in: [hand, video], timingMethod: .video)?.result == 2.1)
+    reject("A hand-timed sprint cannot be marked as a video result") {
+      _ = try DrillSession(drill: sprint, performedAt: hand.performedAt, input: hand.input, visionVersion: 1)
+    }
+    reject("A missing hit count is not a score of zero") {
+      _ = try VisionEstimate().input(for: .targetShooting, series: VisionSeries())
+    }
+  }
+
+  private func checkTracking() {
+    let sprint = VisionSetup(drill: .sprint10, first: FieldPoint(0.15, 0.85), second: FieldPoint(0.85, 0.2))
+    let run = (0...65).map { index in
+      let x = 0.15 + Double(max(0, index - 10)) * 0.014
+      return VisionFrame(time: Double(index) / 24, hip: FieldPoint(x, 0.5))
+    }
+    let time = MotionAnalysis.measure(run, setup: sprint)
+    precondition(time.start != nil && abs((time.finish ?? 0) - 2.5) < 0.001, "The finish is a vertical line")
+    var short = sprint
+    short.first.x = 0.05
+    precondition(MotionAnalysis.measure(run, setup: short).start == nil, "Reject a standing start inside the course")
+
+    let target = VisionSetup(drill: .longPass, first: FieldPoint(0.5, 0.5), second: FieldPoint(0.65, 0.5), aspectRatio: 2)
+    var passes: [VisionFrame] = []
+    for index in 0..<10 {
+      let landing = index.isMultiple(of: 2) ? FieldPoint(0.585, 0.5) : FieldPoint(0.5, 0.67)
+      for (step, offset) in [-0.1, 0, -0.05].enumerated() {
+        passes.append(VisionFrame(time: Double(index * 3) + Double(step) / 15,
+                                  ball: FieldPoint(landing.x, landing.y + offset)))
+      }
+    }
+    precondition(BallAnalysis.measure(passes, setup: target).points == Array(repeating: 4, count: 10),
+                 "Landings at equal pixel distance must score the same ring")
+
+    let wall = VisionSetup(drill: .wallPassing, first: FieldPoint(0.75, 0.25), second: FieldPoint(0.85, 0.75), leftFoot: true)
+    let rebounds = (0..<20).flatMap { index in
+      [0.65, 0.8, 0.65].enumerated().map { step, x in
+        VisionFrame(time: Double(index) + Double(step) / 15, ball: FieldPoint(x, 0.5))
+      }
+    }
+    let result = BallAnalysis.measure(rebounds, setup: wall)
+    precondition(result.events.count == 20 && result.count == nil, "Rebounds alone cannot prove the required kicking foot")
   }
 
   private func checkBests() throws {

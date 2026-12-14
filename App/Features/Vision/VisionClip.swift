@@ -49,11 +49,12 @@ struct VisionClip: Sendable {
     let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
     guard let video = try await asset.loadTracks(withMediaType: .video).first else { throw ClipError.unreadable }
     let (size, transform, range, rate) = try await video.load(.naturalSize, .preferredTransform, .timeRange, .nominalFrameRate)
-    let upright = size.applying(transform)
-    guard upright.width != 0, upright.height != 0, range.start.isNumeric, range.duration.isNumeric,
+    let upright = CGRect(origin: .zero, size: size).applying(transform)
+    guard upright.width.isFinite, upright.height.isFinite, upright.width > 0, upright.height > 0,
+          range.start.isNumeric, range.duration.isNumeric,
           range.duration.seconds > 0, rate.isFinite, rate > 0 else { throw ClipError.unreadable }
     self.url = url
-    aspect = abs(upright.width / upright.height)
+    aspect = upright.width / upright.height
     offset = range.start.seconds
     duration = range.duration.seconds
     frameInterval = 1 / Double(rate)

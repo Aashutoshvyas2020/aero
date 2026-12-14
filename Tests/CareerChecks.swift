@@ -28,6 +28,10 @@ struct CareerChecks {
                                              catalog: catalog, shooting: 7)
     let sessions = baseline + [handSprint, handSprint20, sameCohortImprovement, laterCohortImprovement]
     let history = try snapshots(for: sessions, profile: profile)
+    precondition(history.first(where: { $0.id == handSprint20.id })?.timingMethod == .handTimed,
+                 "Frozen snapshots must retain the selected sprint timing scope")
+    precondition(history.first(where: { $0.id == baseline.last!.id })?.timingMethod == .electronic,
+                 "Electronic timing scope must survive history persistence")
     let report = CareerReport(profile: profile, sessions: sessions, history: history,
                               asOf: date("2028-12-05T12:00:00Z"), catalog: catalog)
 

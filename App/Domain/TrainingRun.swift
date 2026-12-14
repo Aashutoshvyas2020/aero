@@ -7,9 +7,31 @@ struct TrainingRun: Identifiable, Codable, Equatable {
   struct Step: Identifiable, Codable, Equatable {
     let id: UUID
     let drill: DrillID
-    var times: [Double] = []
+    var times: [Double]
     var recovery: RecoveryClock?
     var videoSeries: VisionSeries?
+
+    init(id: UUID, drill: DrillID, times: [Double] = [], recovery: RecoveryClock? = nil,
+         videoSeries: VisionSeries? = nil) {
+      self.id = id
+      self.drill = drill
+      self.times = times
+      self.recovery = recovery
+      self.videoSeries = videoSeries
+    }
+
+    private enum CodingKeys: String, CodingKey {
+      case id, drill, times, recovery, videoSeries
+    }
+
+    init(from decoder: Decoder) throws {
+      let values = try decoder.container(keyedBy: CodingKeys.self)
+      id = try values.decode(UUID.self, forKey: .id)
+      drill = try values.decode(DrillID.self, forKey: .drill)
+      times = try values.decodeIfPresent([Double].self, forKey: .times) ?? []
+      recovery = try values.decodeIfPresent(RecoveryClock.self, forKey: .recovery)
+      videoSeries = try values.decodeIfPresent(VisionSeries.self, forKey: .videoSeries)
+    }
 
     var trials: Int {
       switch drill {

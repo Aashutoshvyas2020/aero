@@ -16,17 +16,18 @@ enum MotionAnalysis {
     let dy: Double
     let lengthSquared: Double
     let length: Double
+    let aspectRatio: Double
 
     func progress(_ point: FieldPoint) -> Double {
-      ((point.x - origin.x) * dx + (point.y - origin.y) * dy) / lengthSquared
+      (((point.x - origin.x) * aspectRatio) * dx + (point.y - origin.y) * dy) / lengthSquared
     }
 
     func lateral(_ point: FieldPoint) -> Double {
-      ((point.x - origin.x) * -dy + (point.y - origin.y) * dx) / length
+      (((point.x - origin.x) * aspectRatio) * -dy + (point.y - origin.y) * dx) / length
     }
 
     func point(at progress: Double) -> FieldPoint {
-      FieldPoint(origin.x + dx * progress, origin.y + dy * progress)
+      FieldPoint(origin.x + dx * progress / aspectRatio, origin.y + dy * progress)
     }
   }
 
@@ -46,12 +47,16 @@ enum MotionAnalysis {
   private static func measureSprint(_ frames: [VisionFrame], setup: VisionSetup) -> VisionEstimate {
     var warnings: [String] = []
     let samples = collectSamples(frames, warnings: &warnings)
-    guard let course = makeCourse(setup.first, setup.second) else {
+    guard let course = makeCourse(setup.first, setup.second, aspectRatio: setup.aspectRatio, horizontal: true) else {
       warnings.append("Start and finish markers overlap or are invalid; reset calibration and review the clip.")
       return VisionEstimate(warning: warningText(warnings))
     }
     guard samples.count >= 4 else {
       warnings.append("Too few single-player hip samples; record again with the runner visible from start to finish.")
+      return VisionEstimate(warning: warningText(warnings))
+    }
+    guard abs(course.progress(samples[0].hip)) <= 0.05 else {
+      warnings.append("Runner did not start near the calibrated marker; review the first frames.")
       return VisionEstimate(warning: warningText(warnings))
     }
 
@@ -92,12 +97,16 @@ enum MotionAnalysis {
   private static func measureSlalom(_ frames: [VisionFrame], setup: VisionSetup) -> VisionEstimate {
     var warnings: [String] = []
     let samples = collectSamples(frames, warnings: &warnings)
-    guard let course = makeCourse(setup.first, setup.second) else {
+    guard let course = makeCourse(setup.first, setup.second, aspectRatio: setup.aspectRatio) else {
       warnings.append("Start and finish markers overlap or are invalid; reset calibration and review the clip.")
       return VisionEstimate(warning: warningText(warnings))
     }
     guard samples.count >= 4 else {
       warnings.append("Too few single-player hip samples; record again with the full slalom visible.")
+      return VisionEstimate(warning: warningText(warnings))
+    }
+    guard abs(course.progress(samples[0].hip)) <= 0.05 else {
+      warnings.append("Runner did not start near the first cone; review the first frames.")
       return VisionEstimate(warning: warningText(warnings))
     }
 
@@ -162,7 +171,7 @@ enum MotionAnalysis {
         else { continue }
         gateHasBall[gateIndex] = true
         let cone = course.point(at: gates[gateIndex])
-        if ball.distance(to: cone) <= max(radius * 1.5, course.length * 0.01), touched.insert(gateIndex).inserted {
+        if setup.imageDistance(ball, cone) <= max(radius * 1.5, course.length * 0.01), touched.insert(gateIndex).inserted {
           touchEvents.append(sample.time)
         }
       }
@@ -300,13 +309,21 @@ enum MotionAnalysis {
     return samples
   }
 
-  private static func makeCourse(_ first: FieldPoint, _ second: FieldPoint) -> Course? {
+  private static func makeCourse(
+    _ first: FieldPoint,
+    _ second: FieldPoint,
+    aspectRatio: Double,
+    horizontal: Bool = false
+  ) -> Course? {
     guard first.x.isFinite, first.y.isFinite, second.x.isFinite, second.y.isFinite else { return nil }
-    let dx = second.x - first.x
-    let dy = second.y - first.y
+    let dx = (second.x - first.x) * aspectRatio
+    let dy = horizontal ? 0 : second.y - first.y
     let lengthSquared = dx * dx + dy * dy
     guard lengthSquared.isFinite, lengthSquared > 0.0004 else { return nil }
-    return Course(origin: first, dx: dx, dy: dy, lengthSquared: lengthSquared, length: sqrt(lengthSquared))
+    return Course(
+      origin: first, dx: dx, dy: dy, lengthSquared: lengthSquared,
+      length: sqrt(lengthSquared), aspectRatio: aspectRatio
+    )
   }
 
   private static func sustainedDeparture(
@@ -393,8 +410,8 @@ enum MotionAnalysis {
         missingWeakFoot += 1
         continue
       }
-      let weakDistance = ball.distance(to: weakAnkle)
-      let otherDistance = ball.distance(to: otherAnkle)
+      let weakDistance = setup.imageDistance(ball, weakAnkle)
+      let otherDistance = setup.imageDistance(ball, otherAnkle)
       guard min(weakDistance, otherDistance) <= radius * 2.5 else { continue }
       trackedContacts += 1
       if otherDistance + radius * 0.25 < weakDistance { otherFootContacts += 1 }
