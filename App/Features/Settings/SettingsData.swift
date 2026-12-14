@@ -124,6 +124,8 @@ struct SettingsDataSection: View {
     }
     do {
       try store.erase()
+      UserDefaults.standard.removeObject(forKey: TrainingObjective.storageKey)
+      UserDefaults.standard.removeObject(forKey: TrainingRun.storageKey)
       reminders.disable(resetTime: true)
     } catch {
       eraseIssue = String(localized: "Couldn’t delete your data. \(error.localizedDescription)")
@@ -213,6 +215,7 @@ private struct AeroImportView: View {
       let data = try await Task.detached(priority: .userInitiated) { try AeroDataFile.read(from: url) }.value
       try Task.checkCancellation()
       try store.importData(data)
+      UserDefaults.standard.removeObject(forKey: TrainingRun.storageKey)
       selectedFile = nil
       status = String(localized: "Backup imported.")
     } catch {

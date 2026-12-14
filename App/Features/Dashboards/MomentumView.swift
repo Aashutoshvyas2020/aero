@@ -2,7 +2,9 @@ import Charts
 import SwiftUI
 
 struct MomentumView: View {
-  let sessions: [DrillSession]
+  let store: AeroStore
+  let history: [PositionRatingSnapshot]
+  let preferred: PositionRole?
 
   @Environment(\.calendar) private var environmentCalendar
   @Environment(\.timeZone) private var timeZone
@@ -15,26 +17,63 @@ struct MomentumView: View {
 
   var body: some View {
     let calendar = self.calendar
+    let activity = TrainingActivity(sessions: store.sessions, now: .now, calendar: calendar, catalog: DashboardCatalog.byID)
     ScrollView {
-      TimelineView(DashboardDaySchedule(calendar: calendar)) { _ in
-        let activity = TrainingActivity(sessions: sessions, now: .now, calendar: calendar, catalog: DashboardCatalog.byID)
-        LazyVStack(alignment: .leading, spacing: 22) {
-          TrainingConsistency(streak: activity.streak, days: activity.trainingDays,
-                              lastTrained: activity.lastTrained, calendar: calendar)
-          WeeklyTraining(weeks: activity.weeks, calendar: calendar)
-          MonthlyTraining(drills: activity.monthlyDrillCount, sessions: activity.monthlySessionCount)
-          PerformanceBreakdown(activity: activity, calendar: calendar)
+      VStack(alignment: .leading, spacing: 16) {
+        VStack(spacing: 12) {
+          NavigationLink {
+            CareerView(store: store)
+          } label: {
+            developmentRow("Career Mode", symbol: "chart.xyaxis.line", detail: "Goals, records and milestones")
+          }
+          Divider()
+          NavigationLink {
+            ScoutReportView(store: store)
+          } label: {
+            developmentRow("Scout Report", symbol: "text.document", detail: "Review and share your results")
+          }
         }
-        .padding(.horizontal, AeroTheme.gutter)
-        .padding(.top, 12)
-        .padding(.bottom, 24)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .buttonStyle(.plain)
+        .aeroCard()
+        TrainingConsistency(streak: activity.streak, days: activity.trainingDays,
+                            lastTrained: activity.lastTrained, calendar: calendar)
+          .aeroCard()
+        PositionProgressView(history: history, preferred: preferred)
+        WeeklyTraining(weeks: activity.weeks, calendar: calendar)
+          .aeroCard()
+        MonthlyTraining(drills: activity.monthlyDrillCount, sessions: activity.monthlySessionCount)
+          .aeroCard()
+        PerformanceBreakdown(activity: activity, calendar: calendar)
+          .aeroCard()
       }
+      .padding(.horizontal, AeroTheme.gutter)
+      .padding(.top, 12)
+      .padding(.bottom, 24)
+      .frame(maxWidth: 560)
+      .frame(maxWidth: .infinity)
     }
     .foregroundStyle(AeroTheme.text)
     .background(AeroTheme.background.ignoresSafeArea())
-    .navigationTitle("Momentum")
-    .navigationBarTitleDisplayMode(.large)
+    .navigationTitle("Progress")
+    .navigationBarTitleDisplayMode(.inline)
+  }
+
+  private func developmentRow(_ title: String, symbol: String, detail: String) -> some View {
+    HStack(spacing: 14) {
+      Image(systemName: symbol)
+        .font(.title3.weight(.medium))
+        .foregroundStyle(AeroTheme.accent)
+        .frame(width: 42, height: 42)
+        .background(AeroTheme.actionFill.opacity(0.12), in: Circle())
+      VStack(alignment: .leading, spacing: 3) {
+        Text(title).font(.headline)
+        Text(detail).font(.footnote).foregroundStyle(AeroTheme.muted)
+      }
+      Spacer(minLength: 0)
+      Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(AeroTheme.muted)
+    }
+    .frame(minHeight: 46)
+    .contentShape(.rect)
   }
 }
 
@@ -46,21 +85,36 @@ private struct TrainingConsistency: View {
 
   var body: some View {
     let dateFormat = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone)
-    VStack(alignment: .leading, spacing: 10) {
-      Text("Training consistency")
-        .font(.title2.weight(.semibold))
-        .accessibilityAddTraits(.isHeader)
-      LabeledContent("Streak (days)") { Text(streak, format: .number).monospacedDigit() }
-      LabeledContent("Days trained") { Text(days, format: .number).monospacedDigit() }
-      LabeledContent("Last trained") {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(alignment: .firstTextBaseline) {
+        Text("Training streak")
+          .font(.title2.weight(.semibold))
+          .accessibilityAddTraits(.isHeader)
+        Spacer()
+        Text("\(streak)")
+          .font(.system(size: 38, weight: .bold, design: .rounded))
+          .monospacedDigit()
+        Text(streak == 1 ? "day" : "days")
+          .font(.subheadline)
+          .foregroundStyle(AeroTheme.muted)
+      }
+      HStack(spacing: 8) {
+        Image(systemName: "flame.fill")
+          .foregroundStyle(AeroTheme.accent)
+        Text("\(days) training days")
+          .font(.subheadline.weight(.medium))
+        Spacer()
         if let lastTrained {
-          Text(lastTrained, format: dateFormat.month(.abbreviated).day().year())
+          Text(lastTrained, format: dateFormat.month(.abbreviated).day())
+            .font(.caption)
+            .foregroundStyle(AeroTheme.muted)
         } else {
-          Text("No sessions yet")
+          Text("Start today")
+            .font(.caption)
+            .foregroundStyle(AeroTheme.muted)
         }
       }
     }
-    .font(.subheadline)
   }
 }
 
@@ -85,7 +139,6 @@ private struct WeeklyTraining: View {
   let weeks: [TrainingActivity.Week]
   let calendar: Calendar
 
-  @Environment(\.dynamicTypeSize) private var typeSize
   @ScaledMetric(relativeTo: .caption) private var height = 172.0
 
   var body: some View {
@@ -100,28 +153,13 @@ private struct WeeklyTraining: View {
       if weeks.contains(where: { $0.sessionCount > 0 }) {
         Chart(weeks) { week in
           BarMark(
-            x: .value("Week starting", week.start, unit: .weekOfYear, calendar: calendar),
+            x: .value("Week starting", week.start.formatted(dateFormat.month(.abbreviated).day())),
             y: .value("Sessions", week.sessionCount)
           )
           .foregroundStyle(AeroTheme.accent)
           .cornerRadius(3)
           .accessibilityLabel(Text("Week of \(week.start, format: dateFormat.month(.wide).day().year())"))
           .accessibilityValue(Text("Sessions: \(week.sessionCount)"))
-        }
-        .chartXAxis {
-          AxisMarks(values: weeks.enumerated().compactMap { index, week in
-            let showLabel = typeSize.isAccessibilitySize ? index == 1 || index == 4 : !index.isMultiple(of: 2)
-            return showLabel ? week.start : nil
-          }) { value in
-            AxisTick(centered: true).foregroundStyle(AeroTheme.muted.opacity(0.45))
-            AxisValueLabel(centered: true) {
-              if let date = value.as(Date.self) {
-                Text(date, format: dateFormat.month(.abbreviated).day())
-                  .font(.caption)
-                  .foregroundStyle(AeroTheme.muted)
-              }
-            }
-          }
         }
         .chartYScale(domain: .automatic(includesZero: true))
         .chartYAxis {

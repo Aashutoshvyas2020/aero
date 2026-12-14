@@ -39,7 +39,7 @@ struct AeroTourCard: View {
 }
 
 enum AeroTourStep: Int, CaseIterable {
-  case welcome = 1, library, logging, overall, attributes, momentum
+  case welcome = 1, library, logging, overall, attributes, training, momentum
 
   var next: Self? { Self(rawValue: rawValue + 1) }
 
@@ -50,7 +50,8 @@ enum AeroTourStep: Int, CaseIterable {
     case .logging: "Log Attempt"
     case .overall: "Estimated OVR"
     case .attributes: "Attributes"
-    case .momentum: "Momentum"
+    case .training: "Your Training Plan"
+    case .momentum: "Progress"
     }
   }
 }

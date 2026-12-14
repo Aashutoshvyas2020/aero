@@ -97,6 +97,11 @@ private struct AeroSupportView: View {
         Text("Open a drill in the library to see instructions and log an attempt. To edit or delete an attempt, open it in the drill’s history.")
       }
       .listRowBackground(AeroTheme.surface)
+      Section("Position Fit") {
+        Text("Home shows what’s left to assess. Use one timing method for both sprints. Finish all 11 drills to compare positions. Choose a focus in Train without changing your preferred position.")
+        Text("Progress keeps scores with the model that produced them. For older logs without scores, Aero reconstructs your progress from saved attempts.")
+      }
+      .listRowBackground(AeroTheme.surface)
       Section("Keep Your Records") {
         Text("Export a backup before you change phones or delete Aero. Importing a backup replaces your current profile and drill history.")
       }

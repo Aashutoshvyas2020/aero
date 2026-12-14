@@ -3,6 +3,7 @@ import Foundation
 enum PlayingPosition: String, CaseIterable, Identifiable, Codable, Sendable {
   case centerBack, leftBack, rightBack, leftWingBack, rightWingBack
   case defensiveMidfielder, centralMidfielder, attackingMidfielder
+  case leftMidfielder, rightMidfielder
   case leftWing, rightWing, striker, centerForward, goalkeeper
 
   var id: String { rawValue }
@@ -17,6 +18,8 @@ enum PlayingPosition: String, CaseIterable, Identifiable, Codable, Sendable {
     case .defensiveMidfielder: "Defensive Midfielder"
     case .centralMidfielder: "Central Midfielder"
     case .attackingMidfielder: "Attacking Midfielder"
+    case .leftMidfielder: "Left Midfielder"
+    case .rightMidfielder: "Right Midfielder"
     case .leftWing: "Left Wing"
     case .rightWing: "Right Wing"
     case .striker: "Striker"
@@ -47,6 +50,9 @@ struct PlayerProfile: Codable, Equatable, Sendable {
   var birthYear: Int
   var position: PlayingPosition?
   var gender: PlayerGender?
+  var aspiration: PlayerArchetype?
+  var weekly: WeeklyPreferences?
+  var combines: [CombineResult]?
 
   init(name: String = "", birthMonth: Int = 0, birthYear: Int = 0, position: PlayingPosition? = nil, gender: PlayerGender? = nil) {
     self.name = name

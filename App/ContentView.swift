@@ -4,6 +4,7 @@ struct ContentView: View {
   @AppStorage(AeroAppearance.storageKey) private var appearance = AeroAppearance.light
   @State private var startup: Result<AeroStore, Error>?
   @State private var setupCompletions = 0
+  @State private var activeRun: TrainingRun?
 
   var body: some View {
     ZStack {
@@ -11,13 +12,15 @@ struct ContentView: View {
       switch startup {
       case .success(let store):
         if let profile = store.profile {
-          AeroTabs(store: store, profile: profile)
+          AeroTabs(store: store, profile: profile, active: $activeRun)
         } else {
-          OnboardingView { profile in
+          OnboardingView { profile, firstRun in
             try store.saveProfile(profile)
+            activeRun = firstRun
             setupCompletions += 1
           } onRestore: { data in
             try store.importData(data)
+            UserDefaults.standard.removeObject(forKey: TrainingRun.storageKey)
             setupCompletions += 1
           }
         }
@@ -37,7 +40,10 @@ struct ContentView: View {
     .sensoryFeedback(.success, trigger: setupCompletions)
     .preferredColorScheme(appearance.colorScheme)
     .task {
-      if startup == nil { openStore() }
+      if startup == nil {
+        VisionClip.clearInterruptedRecordings()
+        openStore()
+      }
     }
   }
 
