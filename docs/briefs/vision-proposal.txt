@@ -1,0 +1,171 @@
+i want to add this too Aashu, **we absolutely do not need to restrict Aero Vision to Pro or Pro Max iPhones.** I would initially target the iPhone 13 and newer for computer vision, while keeping the existing app available on older supported devices.
+
+The trick is to use small, specialized AI models rather than one giant model that tries to understand everything happening in a video.
+
+## **1. Which phones should we support?**
+
+| iPhone                | Proposed support                                |
+| --------------------- | ----------------------------------------------- |
+| XS, XR, 11            | Manual assessments; experimental video analysis |
+| 12 / 12 Pro           | Recorded-video analysis, subject to testing     |
+| 13 / 13 mini / 13 Pro | Target minimum for automated assessments        |
+| 14 series             | Standard support                                |
+| 15 / 15 Plus          | Standard support                                |
+| 15 Pro and newer      | Enhanced real-time processing where possible    |
+| 16, 17 and newer      | Full feature target                             |
+| SE (3rd generation)   | Candidate for standard support                  |
+
+Apple's built-in body tracking has been available since iOS 14, and even its 3D body tracking supports A12 chips and newer. The regular iPhone 15 has a Neural Engine capable of approximately 17 trillion operations per second. We don't need Apple Intelligence compatibility, LiDAR, or Pro-exclusive cameras.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://developer.apple.com\&sz=32)
+
+Apple Developer Documentation+2
+
+
+
+These are proposed compatibility tiers, not verified Aero performance results. The final cutoff should be decided through actual device testing.
+
+## **2. The best models I found**
+
+We need two kinds of AI: one that tracks the player's body and another that tracks the soccer ball.
+
+| Model                                                                                                                       | Purpose        | Advantage                                                 |
+| --------------------------------------------------------------------------------------------------------------------------- | -------------- | --------------------------------------------------------- |
+| [Apple Vision](https://developer.apple.com/documentation/vision?utm_source=chatgpt.com)                                     | Body tracking  | Native, lightweight, easiest integration                  |
+| [MediaPipe BlazePose](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker?utm_source=chatgpt.com) | Body tracking  | 33 body landmarks, including feet                         |
+| [RTMPose](https://github.com/open-mmlab/mmpose?utm_source=chatgpt.com)                                                      | Body tracking  | Strong accuracy, multiple model sizes                     |
+| [MoveNet Lightning](https://www.tensorflow.org/hub/tutorials/movenet?utm_source=chatgpt.com)                                | Body tracking  | Optimized for slower devices                              |
+| [RF-DETR Nano](https://github.com/roboflow/RF-DETR?utm_source=chatgpt.com)                                                  | Ball detection | Modern, high-accuracy candidate                           |
+| [YOLOX Nano](https://github.com/Megvii-BaseDetection/YOLOX?utm_source=chatgpt.com)                                          | Ball detection | Extremely lightweight                                     |
+| [YOLO26 Nano](https://github.com/ultralytics/yolo-ios-app?utm_source=chatgpt.com)                                           | Ball detection | Excellent reported iPhone performance, licensing drawback |
+
+All are credible candidates for mobile deployment, although they have different accuracy, speed and licensing trade-offs.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://developers.google.com\&sz=32)
+
+Google for Developers+4
+
+
+
+### **Some actual performance numbers**
+
+**YOLO26 Nano**
+
+11.3 ms
+
+iPhone 17 Pro · sustained camera pipeline
+
+**RF-DETR Nano**
+
+44.2 ms
+
+iPhone 13 · Core ML FP32 inference
+
+Published developer benchmarks. Different devices and testing methods mean these are not directly comparable. Neither measures soccer-specific counting accuracy.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub+1
+
+## **3. The most interesting discovery**
+
+I found a project called **box2boxcam**, published in November 2026, that already runs soccer-ball detection, player detection and pose estimation directly on an iPhone at approximately 30 Hz, according to its developer.
+
+It even detects soccer balls that appear only a few pixels wide in footage of nighttime matches.
+
+[FoloCam — AI Ball Tracking Camera for iPhone (Soccer & Basketball)](https://images.openai.com/static-rsc-4/MyZaSwxgLLkJftej3FDiLPXUECYb0QOZK8zvJpv8PzAnB4-6ySsxNI_aqXoQ2WAHOcejE0Yyap-WAjO8q9ZNCf48JkbFlP1zevJG029a3Eoxgz3BhC3c3meyef_Rh2pyfElvq945fEnbx4ouo8yOvhdBk8GVNiNfAU0RCkVST5U?purpose=inline)
+
+**box2boxcam**
+
+A remarkably relevant proof of concept for Aero.
+
+[GitHub](https://github.com/Thibault-GILLARD/box2boxcam-football-vision?utm_source=chatgpt.com) · [Hugging Face dataset](https://huggingface.co/datasets/Totorotibo84/box2boxcam-football-ball-detection-dataset?utm_source=chatgpt.com) · [Reddit discussion](https://www.reddit.com/r/computervision/comments/1y0nq9r/my_iphone_filmed_our_amateur_football_match_by/?utm_source=chatgpt.com)
+
+The drawback is its AGPL-3.0 model license. Assuming we want Aero to remain closed-source, I would study its approach rather than directly ship its model. RF-DETR Nano is available under Apache 2.0 and is a better initial candidate for our licensing requirements.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub+2
+
+
+
+## **4. How Aero Vision would actually work**
+
+**Phone records the player**
+
+Ordinary stationary rear camera
+
+**Body AI**
+
+Tracks feet and joints
+
+**Ball AI**
+
+Tracks ball position
+
+**Aero combines the information**
+
+Did the foot touch the ball? Did the player cross the finish line? How many repetitions occurred?
+
+**Existing rating engine**
+
+Updates drill results, attributes and OVR
+
+For weaker phones, we record the video first and analyze it afterward. Faster phones can analyze footage live. Both should use the same measurement standards so owning a better phone doesn't give someone a higher rating.
+
+## **5. Implementation roadmap**
+
+| Phase | Build                               | Difficulty |
+| ----- | ----------------------------------- | ---------- |
+| 1     | Camera recording and body tracking  | 3/10       |
+| 2     | Automated sprint and agility timing | 4/10       |
+| 3     | Soccer-specific ball detection      | 6/10       |
+| 4     | Juggling and touch counting         | 7/10       |
+| 5     | Dribbling and shooting assessments  | 8/10       |
+
+Start with a stationary camera, one player, good lighting and clearly defined drills. Use lightweight tracking between AI detections to reduce processing requirements. For ball detection, test both full-frame images and cropped regions around the player so small balls aren't lost when resizing the image.
+
+Before shipping, compare the models on the same manually scored soccer videos, testing accuracy, processing speed, battery consumption, temperature and missed detections. I would target at least 95% correct repetition counts for supported drills, with uncertain results flagged for manual review.
+
+## **6. Final technology stack**
+
+- **Camera:** AVFoundation
+- **Body tracking:** Apple Vision initially; benchmark MediaPipe and RTMPose against it.
+- **Ball detection:** RF-DETR Nano initially; YOLOX Nano as a lightweight alternative.
+- **Model execution:** Core ML, using Apple's hardware accelerators.
+- **Movement tracking:** Kalman filters, trajectory analysis and drill-specific rules.
+- **Model training:** Fine-tune locally on your Titan RTX using appropriately licensed soccer footage.
+- **Android expansion:** MediaPipe and LiteRT offer a path toward supporting ordinary Android phones later.
+
+Core ML can distribute computation across the CPU, GPU and Neural Engine without requiring cloud infrastructure.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://developer.apple.com\&sz=32)
+
+Apple Developer Documentation+2
+
+
+
+Target minimum
+
+# **iPhone 13**
+
+Additional recurring infrastructure
+
+# **$0**
+
+Internet required
+
+# **No**
+
+Special equipment
+
+# **None**
+
+Proposed targets, assuming bundled, appropriately licensed models and entirely local processing. A stable phone placement is required.
+
+**My recommendation:** Don't start by training a massive custom AI model. Build a small benchmark application that runs these existing models on identical soccer footage across several iPhones. Pick the winners based on real results, then integrate them into Aero.
+
+I researched Apple, Hugging Face, GitHub, Reddit and model developers' documentation. I also searched X, but didn't find sufficiently verifiable additional benchmarks there. There isn't a reliable published head-to-head benchmark for our exact use case, so declaring a single model the definitive winner before testing would be premature.
+
+
+you do an even better research and plan out implmeentation. for now we only need iphone 16 and above compatibility

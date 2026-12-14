@@ -47,7 +47,7 @@ struct DrillSetupDiagram: View {
 }
 
 @Animatable
-private struct CourseMap: View {
+struct CourseMap: View {
   @AnimatableIgnored var drill: DrillID
   var progress: CGFloat
 

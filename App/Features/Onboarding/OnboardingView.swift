@@ -2,12 +2,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct OnboardingView: View {
-  let onFinish: (PlayerProfile) throws -> Void
+  let onFinish: (PlayerProfile, TrainingRun?) throws -> Void
   let onRestore: (Data) throws -> Void
 
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Namespace private var transitionNamespace
-  @State private var creatingPlayer = false
+  @Environment(\.calendar) private var calendar
+  @State private var practiceDays: Set<Int> = []
+  @State private var frequency = 1
+  @State private var showingYear = false
+  @State private var showingSession = false
   @State private var profile = PlayerProfile()
   @State private var birthYear = ""
   @State private var acceptedTerms = false
@@ -19,33 +21,29 @@ struct OnboardingView: View {
 
   var body: some View {
     NavigationStack {
-      OnboardingWelcome(
-        restoring: restoring,
-        transitionNamespace: transitionNamespace,
-        onStart: { creatingPlayer = true },
-        onRestore: { choosingBackup = true }
-      )
-      .navigationDestination(isPresented: $creatingPlayer) {
-        let createPlayer = OnboardingCreatePlayer(
-          profile: $profile,
-          birthYear: $birthYear,
-          acceptedTerms: $acceptedTerms,
-          readPrivacy: $readPrivacy,
-          onFinish: onFinish,
-          onError: showError
-        )
-        if reduceMotion {
-          createPlayer.navigationTransition(.automatic)
-        } else {
-          createPlayer.navigationTransition(.zoom(
-            sourceID: OnboardingWelcomeActions.transitionID,
-            in: transitionNamespace
-          ))
-        }
+      PracticeDays(days: $practiceDays, restoring: restoring) {
+        frequency = max(1, practiceDays.count)
+        showingYear = true
+      } restore: {
+        choosingBackup = true
+      }
+      .navigationDestination(isPresented: $showingYear) {
+        let goal = PracticeGoal(current: practiceDays, daysPerWeek: frequency, firstWeekday: calendar.firstWeekday)
+        PracticeYear(goal: goal, frequency: $frequency) { showingSession = true }
+          .navigationDestination(isPresented: $showingSession) {
+            OnboardingCreatePlayer(
+              profile: $profile, birthYear: $birthYear, acceptedTerms: $acceptedTerms, readPrivacy: $readPrivacy,
+              onFinish: { player, start in
+                var player = player
+                player.weekly = goal.preferences
+                try onFinish(player, start ? PracticeGoal.firstSession(for: player, date: .now) : nil)
+              },
+              onError: showError
+            )
+          }
       }
     }
     .disabled(restoring)
-    .sensoryFeedback(.impact(weight: .light), trigger: creatingPlayer) { _, presented in presented }
     .sensoryFeedback(.error, trigger: showingError) { _, presented in presented }
     .fileImporter(isPresented: $choosingBackup, allowedContentTypes: [.json], onCompletion: restore)
     .alert("Couldn’t continue", isPresented: $showingError) {
@@ -85,115 +83,149 @@ struct OnboardingView: View {
   }
 }
 
-private struct OnboardingWelcome: View {
+private struct PracticeDays: View {
+  @Binding var days: Set<Int>
   let restoring: Bool
-  let transitionNamespace: Namespace.ID
-  let onStart: () -> Void
-  let onRestore: () -> Void
+  let next: () -> Void
+  let restore: () -> Void
+  @Environment(\.calendar) private var calendar
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
     GeometryReader { geometry in
       ScrollView {
-        VStack(alignment: .leading, spacing: 14) {
-          OnboardingWordmark()
-
-          VStack(spacing: -68) {
-            AeroKickoffArtwork()
-              .frame(maxWidth: .infinity)
-              .frame(height: min(520, max(320, geometry.size.height * 0.65)))
-              .overlay(alignment: .topTrailing) {
-                AeroAppearancePicker(compact: true)
-                  .padding(14)
+        VStack(alignment: .leading, spacing: 20) {
+          HStack {
+            Text(verbatim: "Aero")
+              .font(.system(.largeTitle, weight: .black).italic()).tracking(-1.7)
+            Spacer()
+            AeroAppearancePicker(compact: true)
+          }
+          Text("How often do you practice?")
+            .font(AeroTheme.display()).tracking(-0.8)
+            .accessibilityAddTraits(.isHeader)
+          AeroKickoffArtwork()
+            .frame(height: min(350, max(200, geometry.size.height * 0.36)))
+          VStack(alignment: .leading, spacing: 12) {
+            Text("Tap the days you usually train.").font(.headline)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: typeSize.isAccessibilitySize ? 4 : 7), spacing: 6) {
+              ForEach(0..<7, id: \.self) { offset in
+                let index = (calendar.firstWeekday - 1 + offset) % 7
+                let day = index + 1
+                let selected = days.contains(day)
+                Button {
+                  if selected { days.remove(day) } else { days.insert(day) }
+                } label: {
+                  VStack(spacing: 7) {
+                    Text(calendar.shortStandaloneWeekdaySymbols[index])
+                      .font(.footnote.weight(.semibold)).minimumScaleFactor(0.72).lineLimit(1)
+                    Image(systemName: "checkmark").font(.caption.bold()).opacity(selected ? 1 : 0)
+                  }
+                  .frame(maxWidth: .infinity, minHeight: 64)
+                  .foregroundStyle(selected ? AeroTheme.ink : AeroTheme.text)
+                  .background(selected ? AeroTheme.actionFill : AeroTheme.surface, in: .rect(cornerRadius: 14))
+                  .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(calendar.standaloneWeekdaySymbols[index])
+                .accessibilityAddTraits(selected ? .isSelected : [])
               }
-
-            OnboardingWelcomeActions(
-              restoring: restoring,
-              transitionNamespace: transitionNamespace,
-              onStart: onStart,
-              onRestore: onRestore
-            )
-            .padding(.horizontal, 18)
+            }
+          }
+          VStack(spacing: 8) {
+            Button(days.isEmpty ? "I’m just starting" : "See my year", action: next)
+              .buttonStyle(AeroButtonStyle())
+            Button(action: restore) {
+              Label(restoring ? "Restoring Backup…" : "Restore from Backup", systemImage: "arrow.down.document")
+                .font(.subheadline.weight(.medium))
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .foregroundStyle(AeroTheme.muted)
           }
         }
-        .padding(.horizontal, AeroTheme.gutter)
-        .padding(.vertical, 16)
         .frame(maxWidth: 520)
         .frame(maxWidth: .infinity)
+        .padding(AeroTheme.gutter)
       }
       .defaultScrollAnchor(.center, for: .alignment)
     }
-    .background {
-      LinearGradient(colors: [AeroTheme.background, AeroTheme.elevated], startPoint: .center, endPoint: .bottomTrailing)
-        .ignoresSafeArea()
-    }
+    .background(AeroTheme.background.ignoresSafeArea())
+    .foregroundStyle(AeroTheme.text)
     .toolbarVisibility(.hidden, for: .navigationBar)
+    .sensoryFeedback(.selection, trigger: days)
   }
 }
 
-private struct OnboardingWordmark: View {
-  @ScaledMetric(relativeTo: .largeTitle) private var wordmarkSize: CGFloat = 104
+private struct PracticeYear: View {
+  let goal: PracticeGoal
+  @Binding var frequency: Int
+  let next: () -> Void
+  @Environment(\.calendar) private var calendar
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      Text(verbatim: "Aero")
-        .font(.system(size: wordmarkSize, weight: .black).italic())
-        .tracking(-0.055 * wordmarkSize)
-        .lineLimit(1)
-        .minimumScaleFactor(0.5)
-        .foregroundStyle(AeroTheme.text)
-        .accessibilityAddTraits(.isHeader)
-      Text("Soccer training")
-        .font(.subheadline.weight(.semibold))
-        .tracking(1.5)
-        .textCase(.uppercase)
-        .foregroundStyle(AeroTheme.muted)
-    }
+  private var comparison: String {
+    if goal.current.isEmpty { return "One dot for every day of the year." }
+    if goal.difference == 0 { return "That’s your current pace. Slide to change it." }
+    return "\(abs(goal.difference)) \(goal.difference > 0 ? "more" : "fewer") sessions than your current pace."
   }
-}
-
-private struct OnboardingWelcomeActions: View {
-  static let transitionID = "createPlayer"
-
-  let restoring: Bool
-  let transitionNamespace: Namespace.ID
-  let onStart: () -> Void
-  let onRestore: () -> Void
 
   var body: some View {
-    GlassEffectContainer(spacing: 8) {
-      VStack(spacing: 10) {
-        Button(action: onStart) {
-          Label("Get Started", systemImage: "arrow.right")
-            .foregroundStyle(AeroTheme.ink)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, minHeight: 44)
+    ScrollView {
+      VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 0) {
+          Text(goal.sessions, format: .number)
+            .font(.system(size: 78, weight: .bold, design: .rounded)).monospacedDigit()
+            .contentTransition(.numericText())
+          Text("sessions a year").font(AeroTheme.display())
         }
-        .buttonStyle(.glassProminent)
-        .tint(AeroTheme.actionFill)
-        .matchedTransitionSource(id: Self.transitionID, in: transitionNamespace)
-
-        Button(action: onRestore) {
-          HStack {
-            if restoring {
-              ProgressView().controlSize(.small).accessibilityHidden(true)
-              Text("Restoring Backup…")
-            } else {
-              Label("Restore from Backup", systemImage: "arrow.down.document")
+        .accessibilityElement(children: .combine)
+        Canvas { context, size in
+          let stride = size.width / 25
+          var index = 0
+          for row in 0..<15 {
+            let edge = min(row, 14 - row)
+            let count = edge == 0 ? 22 : edge == 1 ? 23 : 25
+            for column in 0..<count {
+              let x = (CGFloat(column) + CGFloat(25 - count) / 2) * stride
+              let rect = CGRect(x: x, y: CGFloat(row) * stride, width: stride, height: stride)
+              let active = index < goal.sessions
+              let inset = stride * (active ? 0.12 : 0.23)
+              context.fill(Path(ellipseIn: rect.insetBy(dx: inset, dy: inset)),
+                           with: .color(active ? AeroTheme.actionFill : AeroTheme.paper.opacity(0.3)))
+              index += 1
             }
           }
-          .foregroundStyle(.primary)
-          .fixedSize(horizontal: false, vertical: true)
-          .frame(maxWidth: .infinity, minHeight: 44)
         }
-        .buttonStyle(.glass)
-        .accessibilityLabel("Restore from Backup")
-        .accessibilityValue(restoring ? Text("Restoring Backup…") : Text(verbatim: ""))
+        .aspectRatio(25.0 / 15.0, contentMode: .fit)
+        .padding(18)
+        .background(AeroTheme.ink, in: .rect(cornerRadius: 24))
+        .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 10) {
+          Text(frequency == 1 ? "1 day a week" : "\(frequency) days a week")
+            .font(.title2.bold()).monospacedDigit()
+          Slider(value: Binding(get: { Double(frequency) }, set: { frequency = Int($0.rounded()) }),
+                 in: 1...7, step: 1) {
+            Text("Practice days per week")
+          } minimumValueLabel: { Text("1") } maximumValueLabel: { Text("7") }
+          .accessibilityValue("\(frequency) days per week")
+          Text(comparison).font(.subheadline.weight(.medium))
+          let days = (0..<7).map { (calendar.firstWeekday - 1 + $0) % 7 }
+          Text(days.filter { goal.weekdays.contains($0 + 1) }.map { calendar.shortStandaloneWeekdaySymbols[$0] }.joined(separator: " · ") + "  ×  52 weeks")
+            .font(.footnote).foregroundStyle(AeroTheme.muted)
+        }
+        .aeroCard()
+        Button("See my first session", action: next).buttonStyle(AeroButtonStyle())
       }
-      .font(.headline)
-      .multilineTextAlignment(.center)
-      .controlSize(.large)
-      .buttonBorderShape(.capsule)
+      .padding(AeroTheme.gutter)
+      .frame(maxWidth: 560)
+      .frame(maxWidth: .infinity)
     }
+    .foregroundStyle(AeroTheme.text)
+    .background(AeroTheme.background.ignoresSafeArea())
+    .navigationTitle("Your year")
+    .navigationBarTitleDisplayMode(.inline)
+    .animation(reduceMotion ? nil : .snappy, value: frequency)
+    .sensoryFeedback(.selection, trigger: frequency)
   }
 }
 
@@ -202,7 +234,7 @@ private struct OnboardingCreatePlayer: View {
   @Binding var birthYear: String
   @Binding var acceptedTerms: Bool
   @Binding var readPrivacy: Bool
-  let onFinish: (PlayerProfile) throws -> Void
+  let onFinish: (PlayerProfile, Bool) throws -> Void
   let onError: (String) -> Void
 
   @Environment(\.locale) private var locale
@@ -211,6 +243,22 @@ private struct OnboardingCreatePlayer: View {
 
   var body: some View {
     Form {
+      Section {
+        VStack(alignment: .leading, spacing: 12) {
+          Text("3 drills · About 15 min").font(.headline)
+          Text("Bring a ball and mark a target on a wall.").font(.subheadline).foregroundStyle(AeroTheme.muted)
+          ForEach(Array(PracticeGoal.starterDrills.enumerated()), id: \.element) { index, id in
+            HStack(spacing: 12) {
+              Text("\(index + 1)").font(.caption.bold())
+                .frame(width: 26, height: 26)
+                .background(AeroTheme.actionFill.opacity(0.18), in: Circle())
+              Text(DashboardCatalog.byID[id]?.title ?? id.rawValue).font(.subheadline.weight(.medium))
+            }
+          }
+        }
+        .padding(.vertical, 6)
+      }
+      .listRowBackground(AeroTheme.surface)
       Section("Player Details") {
         TextField("Player name", text: $profile.name)
           .accessibilityLabel("Player name")
@@ -239,8 +287,8 @@ private struct OnboardingCreatePlayer: View {
       )
 
       Section {
-        Button(action: finish) {
-          Text("Start Training")
+        Button { finish(start: true) } label: {
+          Text("Start training")
             .font(.headline)
             .multilineTextAlignment(.center)
             .foregroundStyle(AeroTheme.ink)
@@ -251,6 +299,9 @@ private struct OnboardingCreatePlayer: View {
         .tint(AeroTheme.actionFill)
         .listRowInsets(EdgeInsets())
         .listRowBackground(Color.clear)
+        Button("Explore Aero instead") { finish(start: false) }
+          .frame(maxWidth: .infinity)
+          .listRowBackground(Color.clear)
       }
     }
     .aeroSettingsForm()
@@ -258,7 +309,7 @@ private struct OnboardingCreatePlayer: View {
     .controlSize(.large)
     .environment(\.defaultMinListRowHeight, 52)
     .scrollDismissesKeyboard(.interactively)
-    .navigationTitle("Create Player")
+    .navigationTitle("Your first session")
     .navigationBarTitleDisplayMode(.large)
     .toolbarVisibility(.visible, for: .navigationBar)
     .sheet(item: $document) { document in
@@ -273,7 +324,7 @@ private struct OnboardingCreatePlayer: View {
     }
   }
 
-  private func finish() {
+  private func finish(start: Bool) {
     nameFocused = false
     do {
       var candidate = profile
@@ -283,7 +334,7 @@ private struct OnboardingCreatePlayer: View {
         onError(String(localized: "Agree to the Terms of Service and acknowledge the Privacy Policy."))
         return
       }
-      try onFinish(player)
+      try onFinish(player, start)
     } catch {
       onError(error.localizedDescription)
     }

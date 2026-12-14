@@ -7,6 +7,8 @@ import SwiftData
 final class AeroStore {
   private(set) var profile: PlayerProfile?
   private(set) var sessions: [DrillSession]
+  private var ratings: [UUID: PositionRatingSnapshot] = [:]
+  var history: [PositionRatingSnapshot] { sessions.compactMap { ratings[$0.id] } }
 
   @ObservationIgnored private let container: ModelContainer
   @ObservationIgnored private let context: ModelContext
@@ -42,60 +44,74 @@ final class AeroStore {
     storedProfile = players.first
     profile = try players.first?.profile
     storedSessions = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
+    var snapshots: [UUID: PositionRatingSnapshot] = [:]
     sessions = try records.map { record in
-      guard let drillID = DrillID(rawValue: record.drillID), let drill = catalog[drillID] else {
+      guard let id = DrillID(rawValue: record.drillID), let drill = catalog[id] else {
         throw AeroDataError.invalidArchive
       }
-      return try record.session(for: drill)
+      let (session, snapshot) = try record.decoded(for: drill)
+      snapshots[record.id] = snapshot
+      return session
+    }.sorted(by: Self.newestFirst)
+    ratings = snapshots
+    if snapshots.count != sessions.count {
+      // Backfill old input-only payloads once, without replacing the SwiftData schema.
+      try apply(profile, sessions: sessions, keeping: snapshots)
     }
   }
 
-  func saveProfile(_ player: PlayerProfile) throws {
-    let player = try player.validated()
-    let record = try StoredProfile(player)
-    try commit {
-      if let storedProfile { context.delete(storedProfile) }
-      context.insert(record)
+  nonisolated private static func newestFirst(_ a: DrillSession, _ b: DrillSession) -> Bool {
+    a.performedAt == b.performedAt ? a.id.uuidString > b.id.uuidString : a.performedAt > b.performedAt
+  }
+
+  private func validatedProfile(_ player: PlayerProfile) throws -> PlayerProfile {
+    guard player.weekly?.isValid != false else { throw AeroDataError.invalidArchive }
+    if let combines = player.combines {
+      var ids: Set<UUID> = []
+      for result in combines {
+        guard ids.insert(result.id).inserted, result.isValid(catalog: catalog) else {
+          throw AeroDataError.invalidArchive
+        }
+      }
     }
-    storedProfile = record
-    profile = player
+    return try player.validated()
+  }
+
+  func saveProfile(_ player: PlayerProfile) throws {
+    let player = try validatedProfile(player)
+    let sameBirthDate = profile?.birthMonth == player.birthMonth && profile?.birthYear == player.birthYear
+    let keep = sameBirthDate ? ratings : ratings.filter { $0.value.version != RatingConfiguration.observed.version.model }
+    try apply(player, sessions: sessions, keeping: keep)
   }
 
   func saveSession(_ session: DrillSession) throws {
     guard profile != nil, let drill = catalog[session.drillID] else { throw AeroDataError.invalidArchive }
     try session.validate(against: drill)
-    let payload = try JSONEncoder().encode(session.input)
-    let existing = storedSessions[session.id]
-    let record = existing ?? StoredSession(session, payload: payload)
-    try commit {
-      if existing == nil {
-        context.insert(record)
-      } else {
-        record.update(session, payload: payload)
-      }
-    }
-    storedSessions[session.id] = record
-    sessions.removeAll { $0.id == session.id }
-    let index = sessions.firstIndex { $0.performedAt < session.performedAt } ?? sessions.endIndex
-    sessions.insert(session, at: index)
+    let old = sessions.first { $0.id == session.id }
+    var revised = sessions.filter { $0.id != session.id }
+    let index = revised.firstIndex { Self.newestFirst(session, $0) } ?? revised.endIndex
+    revised.insert(session, at: index)
+    let cutoff = min(old?.performedAt ?? session.performedAt, session.performedAt)
+    let notesOnly = old?.performedAt == session.performedAt && old?.drillID == session.drillID && old?.input == session.input
+    let keep = notesOnly ? ratings : ratings.filter { $0.value.date < cutoff || ($0.key != session.id && $0.value.version != RatingConfiguration.observed.version.model) }
+    try apply(profile, sessions: revised, keeping: keep)
   }
 
   func deleteSession(id: UUID) throws {
     guard let record = storedSessions[id] else { return }
-    try commit { context.delete(record) }
-    storedSessions.removeValue(forKey: id)
-    sessions.removeAll { $0.id == id }
+    let keep = ratings.filter { $0.key != id && ($0.value.date < record.performedAt || $0.value.version != RatingConfiguration.observed.version.model) }
+    try apply(profile, sessions: sessions.filter { $0.id != id }, keeping: keep)
   }
 
   func erase() throws {
-    try replaceRecords(with: nil, sessions: [])
+    try apply(nil, sessions: [], keeping: [:])
   }
 
   func exportData() throws -> Data {
     guard let profile else { throw AeroDataError.noProfile }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    return try encoder.encode(AeroArchive(profile: profile, sessions: sessions))
+    return try encoder.encode(AeroArchive(profile: profile, sessions: sessions, history: history))
   }
 
   func importData(_ data: Data) throws {
@@ -107,7 +123,7 @@ final class AeroStore {
     } catch {
       throw AeroDataError.invalidArchive
     }
-    let profile = try archive.profile.validated()
+    let profile = try validatedProfile(archive.profile)
     var ids: Set<UUID> = []
     for session in archive.sessions {
       guard ids.insert(session.id).inserted, let drill = catalog[session.drillID] else {
@@ -115,36 +131,77 @@ final class AeroStore {
       }
       try session.validate(against: drill)
     }
-    try replaceRecords(with: profile, sessions: archive.sessions.sorted { $0.performedAt > $1.performedAt })
+    var saved: [UUID: PositionRatingSnapshot] = [:]
+    if let history = archive.history {
+      guard history.count == archive.sessions.count else { throw AeroDataError.invalidArchive }
+      for (session, point) in zip(archive.sessions, history) {
+        guard point.isValid(for: session) else { throw AeroDataError.invalidArchive }
+        saved[session.id] = point
+      }
+    }
+    try apply(profile, sessions: archive.sessions.sorted(by: Self.newestFirst), keeping: saved)
   }
 
-  private func replaceRecords(with player: PlayerProfile?, sessions newSessions: [DrillSession]) throws {
-    let newProfile = try player.map(StoredProfile.init)
+  // Replay only changed points in chronological order. Commit inputs and their snapshots together.
+  private func apply(_ player: PlayerProfile?, sessions revised: [DrillSession],
+                     keeping saved: [UUID: PositionRatingSnapshot]) throws {
+    var history = saved
+    if let player, saved.count != revised.count {
+      var ledger = AeroRating.Ledger(profile: player)
+      for session in revised.reversed() {
+        ledger.add(session)
+        if history[session.id] == nil {
+          let rating = ledger.assessment(asOf: session.performedAt)
+          history[session.id] = PositionRatingSnapshot(session: session, rating: rating)
+        }
+      }
+    }
+
     let encoder = JSONEncoder()
-    let newRecords = try newSessions.map { session in
-      try StoredSession(session, payload: encoder.encode(session.input))
-    }
-    try commit {
-      if let storedProfile { context.delete(storedProfile) }
-      for record in storedSessions.values { context.delete(record) }
-      if let newProfile { context.insert(newProfile) }
-      for record in newRecords { context.insert(record) }
-    }
-    storedProfile = newProfile
-    storedSessions = Dictionary(uniqueKeysWithValues: newRecords.map { ($0.id, $0) })
-    profile = player
-    sessions = newSessions
-  }
-
-  private func commit(_ update: () -> Void) throws {
-    update()
+    let previous = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0) })
+    var records = storedSessions
+    var newProfile = storedProfile
     do {
+      if player != profile {
+        if let storedProfile { context.delete(storedProfile) }
+        newProfile = try player.map(StoredProfile.init)
+        if let newProfile { context.insert(newProfile) }
+      }
+      for (id, record) in storedSessions where history[id] == nil {
+        context.delete(record)
+        records.removeValue(forKey: id)
+      }
+      for session in revised {
+        let id = session.id
+        guard previous[id] != session || ratings[id] != history[id] else { continue }
+        let payload = try encoder.encode(SessionPayload(input: session.input, rating: history[id]!, combineID: session.combineID,
+                                                       visionVersion: session.visionVersion))
+        if let record = records[id] {
+          record.update(session, payload: payload)
+        } else {
+          let record = StoredSession(session, payload: payload)
+          context.insert(record)
+          records[id] = record
+        }
+      }
       try context.save()
     } catch {
       context.rollback()
       throw AeroDataError.saveFailed
     }
+    storedProfile = newProfile
+    storedSessions = records
+    profile = player
+    sessions = revised
+    ratings = history
   }
+}
+
+private struct SessionPayload: Codable {
+  let input: DrillInput
+  let rating: PositionRatingSnapshot
+  let combineID: UUID?
+  let visionVersion: Int?
 }
 
 private enum AeroSchemaV1: VersionedSchema {
@@ -194,34 +251,39 @@ private final class StoredSession {
     self.payload = payload
   }
 
-  func session(for drill: DrillDefinition) throws -> DrillSession {
-    let input = try JSONDecoder().decode(DrillInput.self, from: payload)
-    let session = try DrillSession(id: id, drill: drill, performedAt: performedAt, input: input, notes: notes)
-    guard session.protocolVersion == protocolVersion, session.result == result else {
-      throw AeroDataError.invalidArchive
-    }
-    return session
+  func decoded(for drill: DrillDefinition) throws -> (DrillSession, PositionRatingSnapshot?) {
+    let decoder = JSONDecoder()
+    let saved = try? decoder.decode(SessionPayload.self, from: payload)
+    let input = try saved?.input ?? decoder.decode(DrillInput.self, from: payload)
+    let session = try DrillSession(id: id, drill: drill, performedAt: performedAt, input: input, notes: notes,
+                                   combineID: saved?.combineID, visionVersion: saved?.visionVersion)
+    guard session.protocolVersion == protocolVersion, session.result == result,
+          saved?.rating.isValid(for: session) != false else { throw AeroDataError.invalidArchive }
+    return (session, saved?.rating)
   }
 }
 
 private struct AeroArchive: Codable {
-  private enum CodingKeys: String, CodingKey { case version, profile, sessions }
+  private enum CodingKeys: String, CodingKey { case version, profile, sessions, history }
   let version: Int
   let profile: PlayerProfile
   let sessions: [DrillSession]
+  let history: [PositionRatingSnapshot]?
 
-  init(profile: PlayerProfile, sessions: [DrillSession]) {
-    version = 1
+  init(profile: PlayerProfile, sessions: [DrillSession], history: [PositionRatingSnapshot]) {
+    version = 2
     self.profile = profile
     self.sessions = sessions
+    self.history = history
   }
 
   init(from decoder: any Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
     version = try values.decode(Int.self, forKey: .version)
-    guard version == 1 else { throw AeroDataError.unsupportedVersion }
+    guard version == 1 || version == 2 else { throw AeroDataError.unsupportedVersion }
     profile = try values.decode(PlayerProfile.self, forKey: .profile)
     sessions = try values.decode([DrillSession].self, forKey: .sessions)
+    history = version == 2 ? try values.decode([PositionRatingSnapshot].self, forKey: .history) : nil
   }
 }
 

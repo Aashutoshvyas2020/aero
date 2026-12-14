@@ -1,176 +1,98 @@
 import SwiftUI
 
 struct OverallRatingGraph: View {
-  let score: Int?
+  let rating: AeroRating
+  let change: Int?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 172
 
   var body: some View {
-    ViewThatFits(in: .horizontal) {
-      HStack(spacing: 12) {
-        RatingReadout(score: score)
-          .fixedSize(horizontal: true, vertical: false)
-        RatingDial(value: Double(score ?? 0), isRated: score != nil)
-          .animation(reduceMotion ? nil : .smooth(duration: 0.34), value: score)
-          .frame(maxWidth: .infinity, alignment: .trailing)
-      }
-      VStack(alignment: .leading, spacing: 10) {
-        RatingReadout(score: score)
-        RatingDial(value: Double(score ?? 0), isRated: score != nil)
-          .animation(reduceMotion ? nil : .smooth(duration: 0.34), value: score)
-          .frame(maxWidth: .infinity)
-      }
-    }
-    .padding(AeroTheme.cardInset)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background {
-      let panel = RoundedRectangle(cornerRadius: AeroTheme.cardRadius)
-      panel.fill(score == nil ? AeroTheme.elevated : AeroTheme.ink)
-        .overlay {
-          if score != nil {
-            panel.fill(.radialGradient(
-              colors: [AeroTheme.actionFill.opacity(0.16), .clear],
-              center: .topTrailing, startRadius: 0, endRadius: 200
-            ))
-          }
+    let best = rating.rankings.first
+    let score = rating.selectedRating ?? best?.score.displayed
+    let title = score == nil ? "Assessments" : rating.selectedRating == nil ? "Best fit · \(best?.role.rawValue ?? "")" : "Overall rating"
+    let value = score ?? rating.records.count
+    let maximum = score == nil ? DrillID.allCases.count : 99
+    let diameter = min(size, 232)
+    VStack(spacing: 10) {
+      ZStack {
+        Circle().fill(AeroTheme.surface)
+          .shadow(color: AeroTheme.ink.opacity(0.14), radius: 18, y: 10)
+        Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1)
+        AeroRing(progress: Double(value) / Double(maximum), tint: AeroTheme.actionFill, lineWidth: 12)
+          .padding(8)
+        Circle().strokeBorder(AeroTheme.muted.opacity(0.25), style: StrokeStyle(lineWidth: 4, dash: [1, 5]))
+          .padding(25)
+        VStack(spacing: -2) {
+          Text(value, format: .number)
+            .font(.system(size: diameter * 0.35, weight: .bold, design: .rounded).monospacedDigit())
+            .tracking(-2)
+            .contentTransition(.numericText(value: Double(value)))
+          Text(score == nil ? "of \(maximum) drills" : "Est. OVR")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(AeroTheme.muted)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
         }
-        .overlay {
-          if score == nil {
-            panel.strokeBorder(AeroTheme.border.opacity(0.55))
-          } else {
-            panel.strokeBorder(.linearGradient(
-              colors: [AeroTheme.paper.opacity(0.25), AeroTheme.paper.opacity(0.08)],
-              startPoint: .topTrailing, endPoint: .bottomLeading
-            ))
-          }
+        .frame(width: diameter * 0.60)
+      }
+      .frame(width: diameter, height: diameter)
+      .animation(reduceMotion ? nil : .spring(duration: 0.45), value: value)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(Text(title))
+      .accessibilityValue(Text("\(value) of \(maximum)"))
+      Group {
+        if let change {
+          Text("\(change, format: .number.sign(strategy: .always(includingZero: false))) OVR in 30 days")
+        } else if score != nil {
+          Text(rating.selectedRating == nil ? "\(title)" : "\(rating.snapshot.position?.title ?? title) · All drills measured")
+        } else {
+          Text(value == 0 ? "Complete a drill to get started" : "\(maximum - value) to go for your position ratings")
         }
+      }
+      .font(.footnote.weight(.semibold))
+      .multilineTextAlignment(.center)
+      .padding(.horizontal, 14)
+      .padding(.vertical, 7)
+      .background(AeroTheme.surface.opacity(0.92), in: .capsule)
     }
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel("Estimated overall rating")
-    .accessibilityValue(score.map { Text("\($0) on a scale from 0 to 99") } ?? Text("Not rated"))
-    .accessibilityAddTraits(.isHeader)
+    .frame(maxWidth: .infinity)
   }
 }
 
-private struct RatingReadout: View {
-  let score: Int?
-  @ScaledMetric(relativeTo: .largeTitle) private var scoreSize = 64.0
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+/// The field is drawn at the actual width so the half-way line always meets the ring.
+struct HomePitch: View {
+  @Environment(\.colorScheme) private var scheme
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 3) {
-      Text("ESTIMATED OVR")
-        .font(.caption2.weight(.bold))
-        .tracking(1.1)
-        .foregroundStyle(score == nil ? AeroTheme.muted : AeroTheme.paper.opacity(0.78))
-        .fixedSize(horizontal: false, vertical: true)
-      if let score {
-        Text(score, format: .number)
-          .font(.system(size: scoreSize, weight: .black).monospacedDigit())
-          .tracking(-2)
-          .foregroundStyle(AeroTheme.paper)
-          .contentTransition(reduceMotion ? .identity : .numericText(value: Double(score)))
-          .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: score)
-      } else {
-        Text("Not rated")
-          .font(.title2.weight(.semibold))
-          .foregroundStyle(AeroTheme.text)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-    }
-  }
-}
-
-@Animatable
-private struct RatingDial: View {
-  var value: Double
-  @AnimatableIgnored var isRated: Bool
-
-  var body: some View {
-    let markings = isRated ? AeroTheme.paper : AeroTheme.muted
-    let accent = AeroTheme.actionFill
-    VStack(spacing: 1) {
+    let dark = scheme == .dark
+    ZStack {
+      LinearGradient(colors: dark ? [AeroTheme.background, Color(red: 0.32, green: 0.17, blue: 0.16), AeroTheme.background] : [Color(red: 0.87, green: 0.90, blue: 0.97), Color(red: 1, green: 0.83, blue: 0.70), AeroTheme.background], startPoint: .top, endPoint: .bottom)
+      RadialGradient(colors: [AeroTheme.actionFill.opacity(dark ? 0.23 : 0.35), .clear], center: .init(x: 0.85, y: 0.52), startRadius: 5, endRadius: 235)
       Canvas { context, size in
-        let start = 150.0
-        let sweep = 240.0
-        let center = CGPoint(x: size.width / 2, y: size.width / 2)
-        let radius = center.x - 7
-
-        func point(at angle: Double, radius: CGFloat) -> CGPoint {
-          let radians = CGFloat(angle * .pi / 180)
-          return CGPoint(x: center.x + cos(radians) * radius, y: center.y + sin(radians) * radius)
+        let w = size.width, h = size.height, horizon = h * 0.56
+        let field = Path(CGRect(x: 0, y: horizon, width: w, height: h - horizon))
+        context.fill(field, with: .linearGradient(Gradient(colors: [AeroTheme.ink.opacity(0.14), AeroTheme.background]), startPoint: CGPoint(x: 0, y: horizon), endPoint: CGPoint(x: 0, y: h)))
+        for i in stride(from: -6, through: 6, by: 2) {
+          let x = CGFloat(i)
+          var stripe = Path()
+          stripe.move(to: CGPoint(x: w * (0.5 + x / 12), y: horizon))
+          stripe.addLine(to: CGPoint(x: w * (0.5 + (x + 1) / 12), y: horizon))
+          stripe.addLine(to: CGPoint(x: w * (0.5 + (x + 1) / 4), y: h))
+          stripe.addLine(to: CGPoint(x: w * (0.5 + x / 4), y: h))
+          stripe.closeSubpath()
+          context.fill(stripe, with: .color(.white.opacity(0.08)))
         }
-
-        func arc(to angle: Double) -> Path {
-          Path { path in
-            path.addArc(center: center, radius: radius, startAngle: .degrees(start),
-                        endAngle: .degrees(angle), clockwise: false)
-          }
-        }
-
-        let track = arc(to: start + sweep)
-        context.stroke(track, with: .color(markings.opacity(0.09)), style: StrokeStyle(lineWidth: 9, lineCap: .round))
-        context.stroke(track, with: .color(markings.opacity(0.18)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
-
-        var minorTicks = Path()
-        var majorTicks = Path()
-        for index in 0...33 {
-          let angle = start + sweep * Double(index) / 33
-          let outer = point(at: angle, radius: radius - 9)
-          if index.isMultiple(of: 11) {
-            majorTicks.move(to: outer)
-            majorTicks.addLine(to: point(at: angle, radius: radius - 17))
-          } else {
-            minorTicks.move(to: outer)
-            minorTicks.addLine(to: point(at: angle, radius: radius - 13))
-          }
-        }
-        context.stroke(minorTicks, with: .color(markings.opacity(0.38)), lineWidth: 0.75)
-        context.stroke(majorTicks, with: .color(markings.opacity(0.75)), lineWidth: 1.25)
-
-        if isRated {
-          let value = min(99, max(0, value))
-          let end = start + sweep * value / 99
-          if value > 0 {
-            let progress = arc(to: end)
-            context.stroke(progress, with: .color(accent.opacity(0.22)), lineWidth: 11)
-            context.stroke(progress, with: .color(accent), lineWidth: 5)
-            context.stroke(progress, with: .color(AeroTheme.paper.opacity(0.35)), lineWidth: 1)
-          }
-          let mark = point(at: end, radius: radius)
-          let tip = point(at: end, radius: radius - 21)
-          let needle = Path { path in
-            path.move(to: center)
-            path.addLine(to: tip)
-          }
-          context.stroke(
-            needle,
-            with: .linearGradient(
-              Gradient(colors: [AeroTheme.paper.opacity(0.38), AeroTheme.paper]),
-              startPoint: center, endPoint: tip
-            ),
-            style: StrokeStyle(lineWidth: 1.75, lineCap: .round)
-          )
-          let hub = Path(ellipseIn: CGRect(x: center.x - 3, y: center.y - 3, width: 6, height: 6))
-          context.fill(hub, with: .color(AeroTheme.ink))
-          context.stroke(hub, with: .color(AeroTheme.paper.opacity(0.8)), lineWidth: 1)
-          let cap = Path(ellipseIn: CGRect(x: mark.x - 3.5, y: mark.y - 3.5, width: 7, height: 7))
-          context.fill(cap, with: .color(value == 0 ? AeroTheme.ink : AeroTheme.paper))
-          context.stroke(cap, with: .color(accent), lineWidth: 1.5)
-        }
+        var lines = Path()
+        lines.move(to: CGPoint(x: 0, y: horizon))
+        lines.addLine(to: CGPoint(x: w, y: horizon))
+        lines.move(to: CGPoint(x: w / 2, y: horizon))
+        lines.addLine(to: CGPoint(x: w / 2, y: h))
+        lines.addEllipse(in: CGRect(x: 0.17 * w, y: horizon + 0.06 * h, width: 0.66 * w, height: 0.20 * h))
+        context.stroke(lines, with: .color(.white.opacity(dark ? 0.25 : 0.52)), lineWidth: 1.5)
       }
-      .frame(height: 116)
-
-      HStack(spacing: 0) {
-        Text(0, format: .number)
-        Spacer(minLength: 0)
-        Text(99, format: .number)
-      }
-      .font(.caption2.weight(.semibold).monospacedDigit())
-      .foregroundStyle(markings)
-      .padding(.horizontal, 12)
-      .environment(\.layoutDirection, .leftToRight)
     }
-    .frame(width: 150)
+    .mask(LinearGradient(stops: [.init(color: .black, location: 0.69), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+    .allowsHitTesting(false)
     .accessibilityHidden(true)
   }
 }

@@ -5,7 +5,10 @@ struct DrillAttemptView: View {
   let store: AeroStore
   let id: UUID
   let locale: Locale
+  private let combineID: UUID?
   private let isEditing: Bool
+  private let fixedTimingMethod: TimingMethod?
+  private let originalVisionVersion: Int?
   private let onSave: (DrillSession) -> Void
   private let numberFields: [AttemptNumberField]
 
@@ -26,17 +29,30 @@ struct DrillAttemptView: View {
     id: UUID,
     session: DrillSession?,
     locale: Locale,
+    trialTimes: [Double] = [],
+    timingMethod: TimingMethod? = nil,
+    combineID: UUID? = nil,
     onSave: @escaping (DrillSession) -> Void = { _ in }
   ) {
     self.drill = drill
     self.store = store
     self.id = id
     self.locale = locale
+    self.combineID = session?.combineID ?? combineID
     isEditing = session != nil
+    fixedTimingMethod = session?.timingMethod == .video ? .video : session?.combineID == nil ? timingMethod : session?.timingMethod
+    originalVisionVersion = session?.visionVersion
     self.onSave = onSave
     let fields = AttemptNumberField.fields(for: drill.id)
     numberFields = fields
-    let draft = AttemptDraft(drill: drill.id, session: session, fieldCount: fields.count, locale: locale)
+    let draft = AttemptDraft(
+      drill: drill.id,
+      session: session,
+      fieldCount: fields.count,
+      locale: locale,
+      trialTimes: trialTimes,
+      timingMethod: timingMethod
+    )
     _original = State(initialValue: draft)
     _draft = State(initialValue: draft)
   }
@@ -64,11 +80,24 @@ struct DrillAttemptView: View {
             .listRowBackground(AeroTheme.surface)
         }
 
+        if let originalVisionVersion {
+          Section {
+            Label("Reviewed in Aero Vision v\(originalVisionVersion)", systemImage: "camera")
+              .font(.subheadline)
+            Text("Changing the result removes the video review label.")
+              .font(.footnote)
+              .foregroundStyle(AeroTheme.muted)
+          }
+          .listRowBackground(AeroTheme.surface)
+        }
+
         AttemptInputs(
           drill: drill,
           fields: numberFields,
           numbers: numbers,
           validationError: validationError,
+          locale: locale,
+          fixedTimingMethod: fixedTimingMethod,
           draft: $draft,
           focus: $focus
         )
@@ -81,6 +110,7 @@ struct DrillAttemptView: View {
                 ? original.performedAt : date
             }
           ), in: ...Date.now, displayedComponents: .date)
+          .disabled(combineID != nil)
           TextField("Notes (optional)", text: $draft.notes, axis: .vertical)
             .lineLimit(3...6)
             .focused($focus, equals: .notes)
@@ -148,7 +178,9 @@ struct DrillAttemptView: View {
   private func preview(with numbers: [AttemptNumber?]) -> Result<DrillSession, Error>? {
     guard let input = draft.input(for: drill.id, numbers: numbers) else { return nil }
     return Result {
-      try DrillSession(id: id, drill: drill, performedAt: draft.performedAt, input: input, notes: draft.notes)
+      try DrillSession(id: id, drill: drill, performedAt: draft.performedAt, input: input,
+                       notes: draft.notes, combineID: combineID,
+                       visionVersion: draft.numbers == original.numbers && draft.passPoints == original.passPoints ? originalVisionVersion : nil)
     }
   }
 
@@ -177,16 +209,17 @@ private struct AttemptInputs: View {
   let fields: [AttemptNumberField]
   let numbers: [AttemptNumber?]
   let validationError: String?
+  let locale: Locale
+  let fixedTimingMethod: TimingMethod?
   @Binding var draft: AttemptDraft
   let focus: FocusState<AttemptFocus?>.Binding
-  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
     Section {
-      if drill.id == .sprint10 || drill.id == .sprint20 {
+      if (drill.id == .sprint10 || drill.id == .sprint20), fixedTimingMethod == nil {
         Picker("Timing method", selection: $draft.method) {
           Text("Select method").tag(nil as TimingMethod?)
-          ForEach(TimingMethod.allCases) { method in
+          ForEach(TimingMethod.allCases.filter { $0 != .video }) { method in
             Text(method.title).tag(method as TimingMethod?)
           }
         }
@@ -208,18 +241,20 @@ private struct AttemptInputs: View {
 
       ForEach(fields.indices, id: \.self) { index in
         let field = fields[index]
-        VStack(alignment: .leading, spacing: 6) {
-          let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
-          layout {
-            Text(field.title)
-              .font(.subheadline.weight(.semibold))
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .accessibilityHidden(true)
-            TextField(field.title, text: $draft.numbers[index], prompt: Text("Enter").foregroundStyle(AeroTheme.muted))
+        VStack(alignment: .leading, spacing: 8) {
+          Text(field.title)
+            .font(.subheadline.weight(.semibold))
+            .accessibilityAddTraits(.isHeader)
+
+          HStack(spacing: 10) {
+            if !field.isDecimal {
+              countButton(index, field: field, direction: -1, title: "Decrease \(Text(field.title))")
+            }
+
+            TextField(field.title, text: $draft.numbers[index], prompt: Text("0").foregroundStyle(AeroTheme.muted))
+              .font(.system(.largeTitle, design: .rounded).weight(.semibold))
               .monospacedDigit()
-              .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+              .multilineTextAlignment(.center)
               .keyboardType(field.isDecimal ? .decimalPad : .numberPad)
               .submitLabel(index + 1 < fields.count ? .next : .done)
               .focused(focus, equals: .number(index))
@@ -228,15 +263,26 @@ private struct AttemptInputs: View {
               }
               .accessibilityLabel(field.title)
               .accessibilityHint(field.guidance)
-              .frame(minHeight: 44)
-              .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 124)
+              .frame(minHeight: 58)
+              .frame(maxWidth: .infinity)
+
+            Text(field.unit)
+              .font(.subheadline.weight(.medium))
+              .foregroundStyle(AeroTheme.muted)
+              .fixedSize()
+
+            if !field.isDecimal {
+              countButton(index, field: field, direction: 1, title: "Increase \(Text(field.title))")
+            }
           }
+
           if !draft.numbers[index].isEmpty, numbers[index] == nil {
             Label(field.guidance, systemImage: "exclamationmark.circle")
               .font(.caption)
               .foregroundStyle(AeroTheme.text)
           }
         }
+        .padding(.vertical, 4)
       }
     } header: {
       Text(drill.title)
@@ -251,6 +297,28 @@ private struct AttemptInputs: View {
       }
     }
     .listRowBackground(AeroTheme.surface)
+  }
+
+  private func countButton(_ index: Int, field: AttemptNumberField, direction: Int, title: LocalizedStringKey) -> some View {
+    let count = numbers[index]?.count ?? 0
+    let limit = field.maximumCount ?? Int.max
+    let disabled = direction < 0 ? count == 0 : count >= limit
+    return Button {
+      let next = direction < 0 ? count - 1 : count + 1
+      draft.numbers[index] = next.formatted(.number.locale(locale).grouping(.never))
+      focus.wrappedValue = nil
+    } label: {
+      Image(systemName: direction < 0 ? "minus" : "plus")
+        .font(.headline.weight(.semibold))
+        .foregroundStyle(AeroTheme.text)
+        .frame(width: 44, height: 44)
+        .background(AeroTheme.background, in: Circle())
+        .contentShape(Circle())
+    }
+    .buttonStyle(.plain)
+    .disabled(disabled)
+    .accessibilityLabel(title)
+    .accessibilityValue(count.formatted(.number.locale(locale)))
   }
 }
 
@@ -289,10 +357,11 @@ private struct AttemptDraft: Equatable {
   var numbers: [String] = []
   var passPoints: [Int?] = []
 
-  init(drill: DrillID, session: DrillSession?, fieldCount: Int, locale: Locale) {
+  init(drill: DrillID, session: DrillSession?, fieldCount: Int, locale: Locale, trialTimes: [Double],
+       timingMethod: TimingMethod?) {
     performedAt = session?.performedAt ?? .now
     notes = session?.notes ?? ""
-    method = session?.timingMethod
+    method = session?.timingMethod ?? timingMethod
 
     func timeText(_ time: Double) -> String {
       time.formatted(.number.locale(locale).grouping(.never).precision(.significantDigits(1...17)))
@@ -320,6 +389,26 @@ private struct AttemptDraft: Equatable {
     case nil:
       numbers = Array(repeating: "", count: fieldCount)
       if drill == .longPass { passPoints = Array(repeating: nil, count: 10) }
+      switch drill {
+      case .sprint10, .sprint20:
+        if !trialTimes.isEmpty && method == nil { method = .handTimed }
+        for (index, time) in trialTimes.prefix(3).enumerated() {
+          numbers[index] = timeText(time)
+        }
+      case .coneSlalom, .weakFootSlalom:
+        for (index, time) in trialTimes.prefix(2).enumerated() {
+          numbers[index * 2] = timeText(time)
+        }
+      case .mile:
+        if let total = trialTimes.first, total.isFinite, total >= 0, total / 60 < Double(Int.max) {
+          let remainder = (total.truncatingRemainder(dividingBy: 60) * 100).rounded() / 100
+          numbers = [countText(Int(total / 60)), timeText(remainder)]
+        } else if let total = trialTimes.first {
+          numbers[1] = timeText(total)
+        }
+      case .juggling, .firstTouch, .longPass, .wallPassing, .targetShooting, .weakFootWallPassing:
+        break
+      }
     }
   }
 
@@ -372,7 +461,13 @@ private enum AttemptNumber: Equatable {
 
 private struct AttemptNumberField {
   let title: LocalizedStringKey
+  let unit: LocalizedStringKey
   let rule: Rule
+
+  var maximumCount: Int? {
+    if case .boundedCount(let max) = rule { return max }
+    return nil
+  }
 
   enum Rule {
     case positiveSeconds, secondsBelowMinute, count, boundedCount(Int)
@@ -449,29 +544,29 @@ private struct AttemptNumberField {
   static func fields(for drill: DrillID) -> [Self] {
     switch drill {
     case .sprint10, .sprint20:
-      (1...3).map { Self(title: "Trial \($0) time (seconds)", rule: .positiveSeconds) }
+      (1...3).map { Self(title: "Trial \($0) time", unit: "s", rule: .positiveSeconds) }
     case .juggling:
-      [Self(title: "Consecutive touches", rule: .count)]
+      [Self(title: "Consecutive touches", unit: "touches", rule: .count)]
     case .coneSlalom, .weakFootSlalom:
       (1...2).flatMap { trial in
         [
-          Self(title: "Trial \(trial) raw time (seconds)", rule: .positiveSeconds),
-          Self(title: "Trial \(trial) cone touches", rule: .count)
+          Self(title: "Trial \(trial) time", unit: "s", rule: .positiveSeconds),
+          Self(title: "Trial \(trial) cone touches", unit: "touches", rule: .count)
         ]
       }
     case .firstTouch:
       [
-        Self(title: "Left successes (0–10)", rule: .boundedCount(10)),
-        Self(title: "Right successes (0–10)", rule: .boundedCount(10))
+        Self(title: "Left successes", unit: "of 10", rule: .boundedCount(10)),
+        Self(title: "Right successes", unit: "of 10", rule: .boundedCount(10))
       ]
     case .longPass:
       []
     case .mile:
-      [Self(title: "Minutes", rule: .count), Self(title: "Seconds", rule: .secondsBelowMinute)]
+      [Self(title: "Minutes", unit: "min", rule: .count), Self(title: "Seconds", unit: "s", rule: .secondsBelowMinute)]
     case .wallPassing, .weakFootWallPassing:
-      [Self(title: "Accurate passes (0–20)", rule: .boundedCount(20))]
+      [Self(title: "Accurate passes", unit: "of 20", rule: .boundedCount(20))]
     case .targetShooting:
-      [Self(title: "Target hits (0–10)", rule: .boundedCount(10))]
+      [Self(title: "Target hits", unit: "of 10", rule: .boundedCount(10))]
     }
   }
 }

@@ -1,0 +1,13 @@
+I don't know jack shit about soccer, but I know a few things, which is make it unbelievably fucking simple. Someone can be stupid idiots to know anything and without reading anything but just knowing soccer. They should be able to understand exactly what to do with bare minimum instructions from the app. It needs to be so fucking simple. Kinder under could do it.
+
+We're not gonna do all the testing. It is trash. We're not gonna do all the vision lab garbage right now first. Just get it built. That's the goal right now. Get the whole fucking thing built.
+
+The app is open source and free, so we can use any model that allows that. We don't wanna make money on this. We're not making a consumer app. It's just an open-source project. We're just building it and putting it on the App Store as well, so it's actually usable. If anything, it's the best version of open source.
+
+Right now, just build everything. Don't build all the testing trash. We'll just build it and then test later. Don't worry about it right now. Just get that billed out first.
+
+Just plan everything. Make sure it's all saved properly. Actually, make GitHub if we don't already have one, and make sure maintaining everything in GitHub properly, especially all this planning that we're doing. My exact transcription of what I'm telling you should all be saved in there. Just make it proper. Don't make any mistakes. Just make a fucking amazing app.
+
+The user experience needs to be fucking incredible. Someone needs to get in the app and say, "What the fuck, man? This is insane. I love this app. It's fucking amazing. It's so simple to understand."
+
+I'm a stupid soccer player. I don't know anything. I just play sports all day, and I still know how to use it. It's not overwhelming. There are not a million buttons, a million numbers. There are a few things that matter about this app, and that's what I really love about it. Everything here just makes sense. It just makes sense to be here. That's the kind of experience we're looking for.

@@ -1,4 +1,6 @@
 struct RatingVersion: Codable, Equatable, Sendable {
+  // Bump whenever benchmarks, selection rules, normalization or role weights change.
+  let model: String
   let benchmark: String
   let ageGroupMapping: String
   let membership: String
@@ -63,17 +65,19 @@ struct RatingConfiguration: Sendable {
   var benchmarkAges: ClosedRange<Int> { version.benchmarkAges }
 
   static let observed: Self = {
-    let midfielder = try! PositionWeightSet(
-      position: .centralMidfielder,
-      weights: [.passing: 0.255, .shooting: 0.125, .ballControl: 0.255, .speed: 0.085, .weakFoot: 0.135, .physical: 0.145],
-      version: "central-midfielder-fit-v1"
-    )
+    var weights: [PlayingPosition: PositionWeightSet] = [:]
+    for role in PositionRole.allCases {
+      for position in role.positions {
+        weights[position] = try! PositionWeightSet(position: position, weights: role.weights, version: role.weightVersion)
+      }
+    }
     return Self(
       version: .init(
+        model: "1.0",
         benchmark: "observed-16-17-v1",
         ageGroupMapping: "observed-ui-16-17-v1",
         membership: "observed-drill-membership-v1",
-        weights: midfielder.version,
+        weights: "\(PositionRole.midfieldFit)+\(PositionRole.estimates)",
         algorithm: "linear-medal-fixed-denominator-v1",
         benchmarkAges: 16...17,
         observedProfileGroup: "U15",
@@ -97,7 +101,7 @@ struct RatingConfiguration: Sendable {
         .weakFootWallPassing: .init(.weakFoot, .accuratePasses, lowerIsBetter: false, (9, 12), (13, 16), (17, 18), (19, 20)),
         .mile: .init(.physical, .seconds, lowerIsBetter: true, (440, 401), (400, 366), (365, 336), (335, 280)),
       ],
-      positionWeights: [midfielder.position: midfielder]
+      positionWeights: weights
     )
   }()
 }

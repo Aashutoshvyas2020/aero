@@ -36,19 +36,23 @@ struct AeroLegalView: View {
         case .privacy:
           LegalSection(
             title: "What stays on your device",
-            text: "Aero stores your player name, birth month and year, any position or gender you enter, and the drill results and notes you save. Aero also stores your settings. Aero has no accounts, analytics, advertising, or server processing. It does not sync your records."
+            text: "Aero stores your player name, birth month and year, optional position and gender, training preferences, drill results, notes and combine reports on this device. Aero has no accounts, analytics, advertising or server processing. It does not sync your records."
+          )
+          LegalSection(
+            title: "Aero Vision",
+            text: "When you choose the camera, Aero records without sound. It analyzes your recording or a video you select on this iPhone. Only record people with their permission. Aero removes its temporary copy after review or cancellation, or when it next opens after an interruption. Your original video stays where you saved it. Backups include the confirmed results, not footage."
           )
           LegalSection(
             title: "Training reminders",
             text: "If you turn on reminders and allow notifications, this device schedules and delivers them. You can turn them off in Settings."
           )
           LegalSection(
-            title: "Backups you control",
-            text: "An Aero export can contain your profile and training history. Aero creates it only when you ask and reads a backup only when you select a file to import. If you save an export with a file provider or share it, that copy is outside Aero’s control."
+            title: "Backups and sharing",
+            text: "A backup includes your profile and training history. A Scout Report can include your player name and results. Aero creates exports only when you ask. If you save or share an export, that copy is outside Aero’s control."
           )
           LegalSection(
             title: "Removing your information",
-            text: "Edit your profile or delete all local data in Settings. You can also delete individual drill attempts. Deleting local data does not delete any backups you saved elsewhere."
+            text: "Edit your profile or erase all local data in Settings. Deleting a drill attempt does not change a completed combine report. Erasing local data does not delete copies you saved elsewhere."
           )
         }
       }

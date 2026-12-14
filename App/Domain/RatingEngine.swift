@@ -25,6 +25,15 @@ struct PositionWeightSet: Sendable {
     self.weights = weights
     self.version = version
   }
+
+  func score(_ attributes: [Attribute: AttributeRating]) -> RatingValue? {
+    var raw = 0.0
+    for attribute in Attribute.allCases {
+      guard let value = attributes[attribute]?.value, let weight = weights[attribute] else { return nil }
+      raw += value.raw * weight
+    }
+    return RatingValue(raw: raw)
+  }
 }
 
 struct RatingValue: Equatable, Sendable {
@@ -36,6 +45,14 @@ struct AttributeRating: Equatable, Sendable {
   let value: RatingValue?
   let scoredDrills: Int
   let totalDrills: Int
+
+  // The observed CM sequence counts earned credit against the full drill set.
+  // Provisional feedback uses only measured results, never missing drills.
+  var measured: RatingValue? {
+    guard scoredDrills > 0, let value else { return nil }
+    if scoredDrills == totalDrills { return value }
+    return RatingValue(raw: value.raw * Double(totalDrills) / Double(scoredDrills))
+  }
 }
 
 struct RatingSnapshot: Equatable, Sendable {
@@ -43,6 +60,10 @@ struct RatingSnapshot: Equatable, Sendable {
   let overall: RatingValue?
   let position: PlayingPosition?
   let version: RatingVersion
+
+  var isComplete: Bool {
+    attributes.values.allSatisfy { $0.value != nil && $0.scoredDrills == $0.totalDrills }
+  }
 }
 
 enum RatingEngine {
@@ -89,14 +110,7 @@ enum RatingEngine {
       attributes[attribute] = AttributeRating(value: value, scoredDrills: tally.scoredDrills, totalDrills: tally.totalDrills)
     }
 
-    let overall = position.flatMap { configuration.positionWeights[$0] }.flatMap { weightSet -> RatingValue? in
-      var raw = 0.0
-      for attribute in Attribute.allCases {
-        guard let value = attributes[attribute]?.value, let weight = weightSet.weights[attribute] else { return nil }
-        raw += value.raw * weight
-      }
-      return RatingValue(raw: raw)
-    }
+    let overall = position.flatMap { configuration.positionWeights[$0]?.score(attributes) }
     return RatingSnapshot(attributes: attributes, overall: overall, position: position, version: configuration.version)
   }
 

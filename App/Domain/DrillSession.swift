@@ -1,7 +1,7 @@
 import Foundation
 
 enum TimingMethod: String, CaseIterable, Identifiable, Codable, Sendable {
-  case handTimed, electronic
+  case handTimed, electronic, video
 
   var id: String { rawValue }
 
@@ -9,6 +9,15 @@ enum TimingMethod: String, CaseIterable, Identifiable, Codable, Sendable {
     switch self {
     case .handTimed: "Hand-timed"
     case .electronic: "Electronic"
+    case .video: "Video"
+    }
+  }
+
+  var abbreviation: String {
+    switch self {
+    case .handTimed: "H"
+    case .electronic: "E"
+    case .video: "V"
     }
   }
 }
@@ -36,8 +45,11 @@ struct DrillSession: Identifiable, Codable, Equatable, Sendable {
   let result: Double
   let protocolVersion: Int
   let notes: String
+  let combineID: UUID?
+  let visionVersion: Int?
 
-  init(id: UUID = UUID(), drill: DrillDefinition, performedAt: Date, input: DrillInput, notes: String = "") throws {
+  init(id: UUID = UUID(), drill: DrillDefinition, performedAt: Date, input: DrillInput, notes: String = "",
+       combineID: UUID? = nil, visionVersion: Int? = nil) throws {
     result = try Self.deriveResult(drillID: drill.id, date: performedAt, input: input)
     self.id = id
     drillID = drill.id
@@ -45,6 +57,8 @@ struct DrillSession: Identifiable, Codable, Equatable, Sendable {
     self.input = input
     protocolVersion = drill.protocolVersion
     self.notes = notes
+    self.combineID = combineID
+    self.visionVersion = visionVersion
   }
 
   var timingMethod: TimingMethod? {

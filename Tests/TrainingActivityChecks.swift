@@ -8,7 +8,26 @@ struct TrainingActivityChecks {
     let path = CommandLine.arguments.dropFirst().first ?? "App/Resources/Catalog/drills.json"
     let drills = try DrillDefinition.loadCatalog(from: URL(fileURLWithPath: path))
     try Self(catalog: Dictionary(uniqueKeysWithValues: drills.map { ($0.id, $0) })).checkActivity()
+    try checkPracticeGoal()
     print("Training activity checks passed.")
+  }
+
+  private static func checkPracticeGoal() throws {
+    let beginner = PracticeGoal(current: [], daysPerWeek: 1, firstWeekday: 2)
+    precondition(beginner.weekdays == [2] && beginner.sessions == 52)
+    let target = PracticeGoal(current: [6], daysPerWeek: 3, firstWeekday: 2)
+    precondition(target.sessions == 156 && target.difference == 104)
+    precondition(target.weekdays.contains(6) && target.weekdays.count == 3)
+    precondition(target.preferences.isValid && target.preferences.weekdays == target.weekdays)
+    let daily = PracticeGoal(current: [2, 4, 6], daysPerWeek: 7, firstWeekday: 1)
+    precondition(daily.weekdays == Set(1...7) && daily.sessions == 364)
+    let reduced = PracticeGoal(current: [1, 2, 3], daysPerWeek: 2, firstWeekday: 2)
+    precondition(reduced.weekdays == [2, 3] && reduced.difference == -52)
+    let athlete = PlayerProfile(name: "Practice", birthMonth: 1, birthYear: 2000)
+    let run = PracticeGoal.firstSession(for: athlete, date: Date(timeIntervalSince1970: 1_700_000_000))
+    precondition(run.steps.map(\.drill) == [.juggling, .wallPassing, .weakFootWallPassing])
+    let restored = try JSONDecoder().decode(TrainingRun.self, from: JSONEncoder().encode(run))
+    precondition(restored == run)
   }
 
   private func checkActivity() throws {

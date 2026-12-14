@@ -12,7 +12,9 @@ struct RatingEngineChecks {
     try checkSessions(drills)
     try checkInvalidInputs()
     checkCoverage()
-    checkPositions()
+    try checkPositions(drills)
+    try checkRecommendations(drills)
+    try checkGuidedSession(drills)
     print("Rating engine checks passed.")
   }
 
@@ -116,38 +118,77 @@ struct RatingEngineChecks {
     let beforeBand = dates.date(from: "2026-09-22T12:00:00Z")!
     let future = dates.date(from: "2026-12-07T12:00:00Z")!
     let profile = PlayerProfile(name: "Fixture", birthMonth: 10, birthYear: 2010, position: .centralMidfielder)
+    let sessions = try completeSessions(drills, at: inBand)
+    let complete = AeroRating(profile: profile, sessions: sessions, asOf: now)
+    precondition(complete.snapshot.isComplete && complete.selectedRating != nil)
+    precondition(complete.rankings.count == PositionRole.allCases.count)
+    precondition(complete.records.count == DrillID.allCases.count && !complete.referenceOnly)
+    precondition(complete.preferred == .midfield, "Assessment must preserve preferred position")
+    for attribute in Attribute.allCases {
+      precondition(complete.snapshot.attributes[attribute]?.measured != nil, "Missing measured \(attribute)")
+    }
+
+    let partial = AeroRating(profile: profile, sessions: Array(sessions.prefix(2)), asOf: now)
+    precondition(!partial.snapshot.isComplete && partial.selectedRating == nil && partial.rankings.isEmpty)
+    precondition(partial.snapshot.attributes.values.contains { $0.scoredDrills > 0 && $0.measured != nil })
+    precondition(partial.preferred == .midfield)
+    let zero = try DrillSession(drill: drills[.targetShooting]!, performedAt: inBand, input: .hits(count: 0))
+    let zeroRating = AeroRating(profile: profile, sessions: [zero], asOf: now)
+    precondition(zeroRating.snapshot.attributes[.shooting]?.scoredDrills == 1)
+    expectNear(zeroRating.snapshot.attributes[.shooting]?.measured?.raw, 0, "Measured zero")
+    let missing = AeroRating(profile: profile, sessions: [], asOf: now)
+    precondition(missing.records.isEmpty && missing.selectedRating == nil && missing.rankings.isEmpty)
+    precondition(missing.snapshot.attributes.values.allSatisfy { $0.measured == nil })
+    let assessments = TrainingRecommendationEngine.plan(for: partial, target: partial.preferred)
+    precondition(assessments.count == 4 && assessments.allSatisfy { partial.records[$0.id] == nil && $0.simulatedGain == nil })
+    let loneSprint = AeroRating(profile: profile, sessions: [sessions.first { $0.drillID == .sprint10 }!], asOf: now)
+    precondition(loneSprint.scores[.speed] == 56, "An untested sprint must not halve a measured score")
+    let gap = try DrillSession(drill: drills[.coneSlalom]!, performedAt: inBand,
+                               input: .slalom(trials: [.init(seconds: 7.54, coneTouches: 0), .init(seconds: 8, coneTouches: 1)]))
+    let gapRating = AeroRating(profile: profile, sessions: [gap], asOf: now)
+    precondition(gapRating.scores[.ballControl] == 50 && gapRating.records[.coneSlalom]?.best == 7.54)
+
     let best = try DrillSession(drill: drills[.sprint10]!, performedAt: inBand,
                                 input: .sprint(times: [1.73, 1.91, 1.90], method: .handTimed))
-    let slower = try DrillSession(drill: drills[.sprint10]!, performedAt: now,
-                                  input: .sprint(times: [1.90, 1.94, 1.92], method: .handTimed))
-    let prior = try DrillSession(drill: drills[.sprint10]!, performedAt: beforeBand,
-                                 input: .sprint(times: [1.58, 1.63, 1.68], method: .handTimed))
-    let later = try DrillSession(drill: drills[.sprint20]!, performedAt: future,
-                                 input: .sprint(times: [2.75, 3.10, 3.12], method: .handTimed))
     let split = try DrillSession(drill: drills[.sprint20]!, performedAt: inBand,
                                  input: .sprint(times: [3.30, 3.40, 3.50], method: .electronic))
-    let measuredZero = try DrillSession(drill: drills[.targetShooting]!, performedAt: inBand, input: .hits(count: 0))
-    let eligible = [slower, prior, later, best, measuredZero]
-    let snapshot = AeroRating.snapshot(for: profile, sessions: eligible, asOf: now)
-    expectRating(snapshot?.attributes[.speed]?.value, 24.5, 24, "In-cohort eligible PB")
-    expectRating(snapshot?.overall, 2.0825, 2, "Estimate from eligible sessions")
-    precondition(snapshot?.attributes[.shooting]?.scoredDrills == 1)
-    expectRating(snapshot?.attributes[.shooting]?.value, 0, 0, "Measured zero")
-    precondition(snapshot?.attributes[.passing]?.scoredDrills == 0)
+    let mixed = AeroRating(profile: profile, sessions: [best, split, zero], asOf: now)
+    precondition(mixed.snapshot.attributes[.speed]?.value == nil && mixed.snapshot.overall == nil)
+    expectNear(mixed.snapshot.attributes[.shooting]?.measured?.raw, 0, "Unaffected measured zero")
+    let e10 = try DrillSession(drill: drills[.sprint10]!, performedAt: now,
+                               input: .sprint(times: [1.70, 1.75, 1.80], method: .electronic))
+    let paired = AeroRating(profile: profile, sessions: [best, split, e10], asOf: now)
+    precondition(paired.timingMethod == .electronic && paired.snapshot.attributes[.speed]?.value != nil)
 
-    let afterDelete = AeroRating.snapshot(for: profile, sessions: [slower], asOf: now)
-    expectRating(afterDelete?.attributes[.speed]?.value, 8.0 / 3, 2, "Next best after deletion")
-    let mixed = AeroRating.snapshot(for: profile, sessions: [best, split, measuredZero], asOf: now)
-    precondition(mixed?.attributes[.speed]?.value == nil && mixed?.overall == nil, "No mixed-method ratings")
-    expectRating(mixed?.attributes[.shooting]?.value, 0, 0, "Unaffected attribute still scores")
+    let timedOut = try DrillSession(drill: drills[.sprint20]!, performedAt: future,
+                                    input: .sprint(times: [2.75, 3.10, 3.12], method: .handTimed))
+    precondition(AeroRating(profile: profile, sessions: [timedOut], asOf: now).records.isEmpty)
+    let older = PlayerProfile(name: "Fixture", birthMonth: 10, birthYear: 2008, position: .centralMidfielder)
+    let reference = AeroRating(profile: older, sessions: sessions, asOf: now)
+    precondition(reference.referenceOnly && reference.snapshot.isComplete)
+    let younger = PlayerProfile(name: "Fixture", birthMonth: 10, birthYear: 2011, position: .centralMidfielder)
+    precondition(AeroRating(profile: younger, sessions: sessions, asOf: now).referenceOnly)
+    precondition(!AeroRating(profile: profile, sessions: sessions, asOf: now).referenceOnly)
+    let historical = try DrillSession(drill: drills[.sprint10]!, performedAt: beforeBand,
+                                      input: .sprint(times: [1.58, 1.63, 1.68], method: .handTimed))
+    precondition(AeroRating(profile: profile, sessions: [historical], asOf: now).records.isEmpty)
+  }
 
-    var different = profile
-    different.position = .defensiveMidfielder
-    let unsupportedPosition = AeroRating.snapshot(for: different, sessions: eligible, asOf: now)
-    precondition(unsupportedPosition?.overall == nil && unsupportedPosition?.attributes == snapshot?.attributes)
-    for year in [2008, 2011] {
-      different.birthYear = year
-      precondition(AeroRating.snapshot(for: different, sessions: eligible, asOf: now) == nil, "No cohort extrapolation")
+  private static func completeSessions(_ drills: [DrillID: DrillDefinition], at date: Date) throws -> [DrillSession] {
+    try DrillID.allCases.map { id in
+      let input: DrillInput = switch id {
+      case .sprint10: .sprint(times: [1.70, 1.75, 1.80], method: .handTimed)
+      case .sprint20: .sprint(times: [3.00, 3.05, 3.10], method: .handTimed)
+      case .juggling: .juggling(touches: 100)
+      case .coneSlalom, .weakFootSlalom:
+        .slalom(trials: [.init(seconds: 8.0, coneTouches: 0), .init(seconds: 8.2, coneTouches: 0)])
+      case .firstTouch: .firstTouch(left: 8, right: 8)
+      case .longPass: .longPass(points: [8, 8, 8, 8, 8, 4, 4, 4, 4, 4])
+      case .wallPassing, .weakFootWallPassing: .hits(count: 16)
+      case .targetShooting: .hits(count: 7)
+      case .mile: .mile(minutes: 6, seconds: 0)
+      }
+      return try DrillSession(drill: drills[id]!, performedAt: date, input: input)
     }
   }
 
@@ -227,19 +268,131 @@ struct RatingEngineChecks {
     precondition(below.attributes[.shooting]?.value?.displayed == 7 && below.overall?.displayed == 0, "Floor must not round a result below tolerance")
   }
 
-  private static func checkPositions() {
-    let bests: [DrillID: Double] = [.sprint10: 1.60, .sprint20: 3.30]
-    let midfield = RatingEngine.calculate(personalBests: bests, position: .centralMidfielder)
-    expectRating(midfield.overall, 4.862, 4, "Central midfielder before switching")
-    expectRating(midfield.attributes[.speed]?.value, 57.2, 57, "Speed before switching")
-    let unsupported: [PlayingPosition?] = [nil] + PlayingPosition.allCases.filter { $0 != .centralMidfielder }.map(Optional.some)
-    for position in unsupported {
-      let snapshot = RatingEngine.calculate(personalBests: bests, position: position)
-      precondition(snapshot.overall == nil, "Unexpected weights for \(String(describing: position))")
-      precondition(snapshot.attributes == midfield.attributes, "Position change must preserve attribute scores and coverage")
+  private static func checkPositions(_ drills: [DrillID: DrillDefinition]) throws {
+    let config = RatingConfiguration.observed
+    let outfield = Set(PlayingPosition.allCases.filter { $0 != .goalkeeper })
+    precondition(Set(config.positionWeights.keys) == outfield && outfield.count == 14)
+    for (position, weights) in config.positionWeights {
+      precondition(Set(weights.weights.keys) == Set(Attribute.allCases), "\(position) missing an attribute weight")
+      expectNear(weights.weights.values.reduce(0, +), 1, "\(position) weight total")
     }
-    let restored = RatingEngine.calculate(personalBests: bests, position: .centralMidfielder)
-    precondition(restored == midfield, "Switching back must restore the same rating")
+    for role in PositionRole.allCases {
+      let mirrorSets = role.positions.compactMap { config.positionWeights[$0] }
+      precondition(mirrorSets.count == role.positions.count)
+      precondition(mirrorSets.dropFirst().allSatisfy { $0.weights == mirrorSets[0].weights },
+                   "\(role) mirror positions must share weights")
+    }
+
+    let date = ISO8601DateFormatter().date(from: "2026-12-06T12:00:00Z")!
+    let profile = PlayerProfile(name: "Fixture", birthMonth: 10, birthYear: 2010, position: .centralMidfielder)
+    let sessions = try completeSessions(drills, at: date)
+    let baseline = AeroRating(profile: profile, sessions: sessions, asOf: date)
+    let improvements: [Attribute: (DrillID, DrillInput)] = [
+      .passing: (.longPass, .longPass(points: Array(repeating: 8, count: 10))),
+      .shooting: (.targetShooting, .hits(count: 10)),
+      .ballControl: (.juggling, .juggling(touches: 150)),
+      .speed: (.sprint10, .sprint(times: [1.58, 1.60, 1.62], method: .handTimed)),
+      .weakFoot: (.weakFootWallPassing, .hits(count: 20)),
+      .physical: (.mile, .mile(minutes: 4, seconds: 40))
+    ]
+    for (attribute, (id, input)) in improvements {
+      let better = try DrillSession(drill: drills[id]!, performedAt: date, input: input)
+      let changed = AeroRating(profile: profile, sessions: sessions + [better], asOf: date)
+      for role in PositionRole.allCases {
+        let before = baseline.rankings.first { $0.role == role }!.score.raw
+        let after = changed.rankings.first { $0.role == role }!.score.raw
+        precondition(after >= before, "\(attribute) improvement lowered \(role) score")
+      }
+    }
+  }
+
+  private static func checkRecommendations(_ drills: [DrillID: DrillDefinition]) throws {
+    let date = ISO8601DateFormatter().date(from: "2026-12-06T12:00:00Z")!
+    let profile = PlayerProfile(name: "Fixture", birthMonth: 10, birthYear: 2010, position: .centralMidfielder)
+    let baselineSessions = try completeSessions(drills, at: date)
+    let baseline = AeroRating(profile: profile, sessions: baselineSessions, asOf: date)
+    let shuffled = AeroRating(profile: profile, sessions: Array(baselineSessions.reversed()), asOf: date)
+    let sameRecords = DrillID.allCases.allSatisfy { id in
+      guard let lhs = baseline.records[id], let rhs = shuffled.records[id] else { return false }
+      return lhs.best == rhs.best && lhs.latest == rhs.latest && lhs.date == rhs.date
+    }
+    precondition(baseline.snapshot == shuffled.snapshot && sameRecords &&
+                 baseline.rankings == shuffled.rankings, "Session order must not change assessment")
+    precondition(baseline.preferred == .midfield && baseline.snapshot.position == .centralMidfielder)
+
+    let current = TrainingObjective.current.target(for: baseline)
+    let best = TrainingObjective.best.target(for: baseline)
+    let balanced = TrainingObjective.balanced.target(for: baseline)
+    precondition(current == .midfield && best == baseline.rankings.first?.role && balanced == nil)
+    let currentPlan = TrainingRecommendationEngine.plan(for: baseline, target: current)
+    let bestPlan = TrainingRecommendationEngine.plan(for: baseline, target: best)
+    let balancedPlan = TrainingRecommendationEngine.plan(for: baseline, target: balanced)
+    precondition(!currentPlan.isEmpty && !bestPlan.isEmpty && !balancedPlan.isEmpty)
+    precondition(currentPlan.allSatisfy { $0.role == current } && bestPlan.allSatisfy { $0.role == best })
+    precondition(balancedPlan.allSatisfy { $0.role == nil })
+    let attack = TrainingRecommendationEngine.plan(for: baseline, target: .striker)
+    let defense = TrainingRecommendationEngine.plan(for: baseline, target: .centerBack)
+    precondition(attack.first?.attribute == .shooting && defense.first?.attribute != .shooting)
+    precondition(balancedPlan.first?.score == baseline.scores.values.min())
+    precondition(currentPlan == TrainingRecommendationEngine.plan(for: shuffled, target: current))
+    precondition(currentPlan.count == 4 && Set(currentPlan.map(\.id)).count == 4)
+    for item in currentPlan {
+      var bests = baseline.records.mapValues(\.best)
+      bests[item.id] = item.goal
+      let result = RatingEngine.calculate(personalBests: bests, position: profile.position)
+      expectNear(item.simulatedGain, result.overall!.raw - baseline.snapshot.overall!.raw, "Simulated improvement")
+    }
+    for preference in [PlayingPosition?.none, .goalkeeper] {
+      var other = profile
+      other.position = preference
+      let assessment = AeroRating(profile: other, sessions: baselineSessions, asOf: date)
+      precondition(assessment.selectedRating == nil && assessment.rankings.count == 10)
+      precondition(TrainingObjective.current.target(for: assessment) == nil && assessment.snapshot.position == preference)
+    }
+
+    var improvedSessions = baselineSessions.filter { $0.drillID != .targetShooting }
+    improvedSessions.append(try DrillSession(drill: drills[.targetShooting]!, performedAt: date,
+                                             input: .hits(count: 0)))
+    let improvedZero = AeroRating(profile: profile, sessions: improvedSessions, asOf: date)
+    let later = date.addingTimeInterval(1)
+    improvedSessions.append(try DrillSession(drill: drills[.targetShooting]!, performedAt: later,
+                                             input: .hits(count: 10)))
+    let improved = AeroRating(profile: profile, sessions: improvedSessions, asOf: later)
+    precondition(improved.snapshot.attributes[.shooting]!.measured!.raw >
+                 improvedZero.snapshot.attributes[.shooting]!.measured!.raw)
+    precondition(improved.preferred == baseline.preferred, "New PB must not change preferred position")
+    precondition(improved.rankings.map(\.role) != improvedZero.rankings.map(\.role), "New PB must affect role order")
+    let zeroPlan = TrainingRecommendationEngine.plan(for: improvedZero, target: .striker)
+    let improvedPlan = TrainingRecommendationEngine.plan(for: improved, target: .striker)
+    precondition(zeroPlan.first?.id == .targetShooting && !improvedPlan.map(\.id).contains(.targetShooting))
+    precondition(improvedPlan.contains { $0.simulatedGain != nil }, "Repeat recommendation must include simulation")
+  }
+
+  private static func checkGuidedSession(_ drills: [DrillID: DrillDefinition]) throws {
+    let date = Date(timeIntervalSince1970: 1_800_000_000)
+    let player = PlayerProfile(name: "Fixture", birthMonth: 1, birthYear: 2001, position: .striker)
+    let empty = AeroRating(profile: player, sessions: [], asOf: date)
+    let plan = TrainingRecommendationEngine.plan(for: empty, target: empty.preferred)
+    var run = TrainingRun(plan: plan)
+    let samples = try completeSessions(drills, at: date)
+    let results = try run.steps.map { step in
+      let input = samples.first { $0.drillID == step.drill }!.input
+      return try DrillSession(id: step.id, drill: drills[step.drill]!, performedAt: date, input: input)
+    }
+    precondition(run.completed(in: samples).isEmpty, "Unrelated attempts must not skip planned drills")
+    run.rest = RecoveryClock(duration: 60, at: date)
+    run.rest?.togglePause(at: date.addingTimeInterval(20))
+    let paused = try JSONDecoder().decode(TrainingRun.self, from: JSONEncoder().encode(run))
+    precondition(paused.rest?.remaining(at: date.addingTimeInterval(300)) == 40)
+    run.rest?.togglePause(at: date.addingTimeInterval(300))
+    precondition(run.rest?.remaining(at: date.addingTimeInterval(305)) == 35)
+    precondition(run.rest?.remaining(at: date.addingTimeInterval(400)) == 0)
+    let partial = [results[0], results[1]]
+    let updated = AeroRating(profile: player, sessions: partial, asOf: date)
+    precondition(paused.plan(for: updated).map(\.id) == plan.map(\.id), "A live session must not reorder after a save")
+    precondition(paused.next(after: paused.completed(in: partial)) == 2)
+    precondition(paused.next(after: paused.completed(in: results)) == nil)
+    precondition(paused.next(after: paused.completed(in: Array(results.dropFirst()))) == 0, "Deleted results reopen their step")
   }
 
   private static func expectRating(_ actual: RatingValue?, _ raw: Double, _ displayed: Int, _ context: String) {

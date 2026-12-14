@@ -1,60 +1,80 @@
 import SwiftUI
 
 struct HomeView: View {
+  let store: AeroStore
   let profile: PlayerProfile
-  let sessions: [DrillSession]
+  let rating: AeroRating
+  let date: Date
+  let history: [PositionRatingSnapshot]
+  let plan: [RecommendedDrill]
+  let inProgress: Bool
+  let openTraining: () -> Void
   let openDrills: () -> Void
+  @Environment(\.calendar) private var calendar
 
-  @Environment(\.calendar) private var environmentCalendar
-  @Environment(\.timeZone) private var timeZone
-
-  private var calendar: Calendar {
-    var calendar = environmentCalendar
-    calendar.timeZone = timeZone
-    return calendar
+  private var change: Int? {
+    guard let score = rating.selectedRating, let role = rating.preferred,
+          let cutoff = calendar.date(byAdding: .day, value: -30, to: date),
+          let baseline = history.first(where: { $0.date <= cutoff }),
+          baseline.referenceOnly == rating.referenceOnly, baseline.version == rating.snapshot.version.model,
+          let old = baseline.positions[role] else { return nil }
+    return score - old
   }
 
   var body: some View {
-    let calendar = self.calendar
     ScrollView {
-      TimelineView(DashboardDaySchedule(calendar: calendar)) { _ in
-        let now = Date.now
-        let completed = TrainingActivity.coveredDrills(in: sessions, asOf: now, catalog: DashboardCatalog.byID)
-        let rating = AeroRating.snapshot(for: profile, sessions: sessions, asOf: now)
-        let scores = rating?.attributes.compactMapValues {
-          $0.scoredDrills > 0 ? $0.value?.displayed : nil
-        } ?? [:]
-        let overall = scores.isEmpty ? nil : rating?.overall?.displayed
-        VStack(alignment: .leading, spacing: 18) {
-          HomeHeader(profile: profile, date: now)
-          OverallRatingGraph(score: overall)
-          HomeAttributes(scores: scores, completed: completed)
+      VStack(spacing: 16) {
+        VStack(spacing: 6) {
+          header
+          OverallRatingGraph(rating: rating, change: change)
         }
-        .padding(.horizontal, AeroTheme.gutter)
-        .padding(.top, 12)
-        .padding(.bottom, 24)
-        .frame(maxWidth: 520)
-        .frame(maxWidth: .infinity)
-      }
-    }
-    .safeAreaBar(edge: .bottom, spacing: 0) {
-      Button(action: openDrills) {
-        HStack(spacing: 8) {
-          Text("Choose a Drill")
-          Image(systemName: "arrow.forward")
-            .accessibilityHidden(true)
+        .padding(.top, 4)
+        .background {
+          HomePitch().padding(.horizontal, -AeroTheme.gutter).padding(.top, -100).padding(.bottom, -74)
         }
-        .font(.headline)
-        .multilineTextAlignment(.center)
-        .foregroundStyle(AeroTheme.ink)
-        .frame(maxWidth: .infinity, minHeight: 44)
+        HomeAttributes(rating: rating)
+        if rating.rankings.isEmpty || inProgress { training }
+        NavigationLink {
+          PlayerDNAView(store: store)
+        } label: {
+          let match = PlayerDNA.matches(for: rating).first
+          HStack(spacing: 14) {
+            if let match {
+              AeroRing(progress: Double(match.percent) / 100, tint: AeroTheme.actionFill, lineWidth: 4)
+                .frame(width: 50, height: 50)
+                .overlay { Text("\(match.percent)%").font(.caption.bold()).minimumScaleFactor(0.55).lineLimit(1).padding(6) }
+            } else {
+              Image(systemName: "person.crop.circle")
+                .font(.title)
+                .foregroundStyle(AeroTheme.accent)
+                .frame(width: 46, height: 46)
+                .background(AeroTheme.actionFill.opacity(0.13), in: Circle())
+            }
+            VStack(alignment: .leading, spacing: 4) {
+              Text("Player DNA").font(.headline)
+              Text(match.map { "Closest style: \($0.style.title)" } ?? "Discover your style and choose one to train for.")
+                .font(.footnote).foregroundStyle(AeroTheme.muted)
+              if let style = profile.aspiration {
+                Text("Training for: \(style.title)").font(.footnote.weight(.medium))
+              }
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(AeroTheme.muted)
+          }
+          .aeroCard()
+          .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        PositionFitView(rating: rating)
+        if !rating.rankings.isEmpty && !inProgress { training }
+        Button("Choose a Drill", systemImage: "soccerball", action: openDrills)
+          .font(.headline)
+          .frame(minHeight: 44)
+          .tint(AeroTheme.accent)
       }
-      .buttonStyle(.glassProminent)
-      .buttonBorderShape(.capsule)
-      .tint(AeroTheme.actionFill)
       .padding(.horizontal, AeroTheme.gutter)
-      .padding(.vertical, 8)
-      .frame(maxWidth: 520)
+      .padding(.bottom, 20)
+      .frame(maxWidth: 560)
       .frame(maxWidth: .infinity)
     }
     .foregroundStyle(AeroTheme.text)
@@ -62,115 +82,153 @@ struct HomeView: View {
     .navigationTitle("Home")
     .toolbar(.hidden, for: .navigationBar)
   }
-}
 
-private struct HomeHeader: View {
-  let profile: PlayerProfile
-  let date: Date
+  private var training: some View {
+    RecommendedTrainingView(plan: plan, inProgress: inProgress, open: openTraining)
+  }
 
-  var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Text(profile.name)
-        .font(AeroTheme.display())
+  private var header: some View {
+    HStack(spacing: 16) {
+      Text(verbatim: "Aero")
+        .font(.system(.largeTitle, weight: .black).italic())
+        .tracking(-1.7)
         .accessibilityAddTraits(.isHeader)
-        .fixedSize(horizontal: false, vertical: true)
-      Group {
-        if let position = profile.position, let age = profile.age(on: date) {
-          Text("\(position.title) · Age \(age)")
-        } else if let position = profile.position {
-          Text(position.title)
-        } else if let age = profile.age(on: date) {
-          Text("Age \(age)")
-        }
+      Spacer(minLength: 0)
+      VStack(alignment: .trailing, spacing: 2) {
+        Text(profile.name).font(.headline)
+        let age = profile.age(on: date).map { "Age \($0)" }
+        Text([profile.position?.title, age].compactMap { $0 }.joined(separator: " · "))
+          .font(.caption.weight(.medium))
+          .foregroundStyle(AeroTheme.text.opacity(0.78))
       }
-      .font(AeroTheme.body(.subheadline))
-      .foregroundStyle(AeroTheme.muted)
+      .multilineTextAlignment(.trailing)
+      .accessibilityElement(children: .combine)
     }
+    .padding(.vertical, 4)
   }
 }
 
 private struct HomeAttributes: View {
-  let scores: [Attribute: Int]
-  let completed: Set<DrillID>
+  let rating: AeroRating
   @Environment(\.dynamicTypeSize) private var typeSize
+  @ScaledMetric(relativeTo: .headline) private var ringSize: CGFloat = 52
 
   var body: some View {
-    let columns = Array(
-      repeating: GridItem(.flexible(), spacing: 16, alignment: .top),
-      count: typeSize >= .xxLarge ? 1 : 2
-    )
-    VStack(alignment: .leading, spacing: 14) {
+    let count = typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3
+    let columns = Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: count)
+    VStack(spacing: 14) {
       HStack(alignment: .firstTextBaseline) {
-        Text("Attributes")
-          .font(AeroTheme.display(.title3))
-          .accessibilityAddTraits(.isHeader)
-        Spacer(minLength: 8)
-        Text("0–99")
-          .font(.footnote.monospacedDigit())
-          .foregroundStyle(AeroTheme.muted)
-          .accessibilityHidden(true)
-      }
-
-      AttributeDiagram(scores: scores)
-      Divider()
-
-      LazyVGrid(columns: columns, spacing: 14) {
-        ForEach(Attribute.allCases) { attribute in
-          let drills = DashboardCatalog.byAttribute[attribute, default: []]
-          AttributeKeyRow(
-            attribute: attribute,
-            score: scores[attribute],
-            logged: drills.count { completed.contains($0.id) },
-            total: drills.count
-          )
+        Text("Attributes").font(.headline).accessibilityAddTraits(.isHeader)
+        Spacer()
+        NavigationLink {
+          SkillProfile(rating: rating)
+        } label: {
+          HStack(spacing: 4) {
+            Text("Breakdown")
+            Image(systemName: "chevron.right").font(.caption2.bold()).accessibilityHidden(true)
+          }
+          .font(.subheadline.weight(.medium))
+          .foregroundStyle(AeroTheme.accent)
+          .padding(.vertical, 12).contentShape(.rect).padding(.vertical, -12)
         }
       }
-      if scores.count < Attribute.allCases.count {
-        Text("— Not rated")
-          .font(.caption)
-          .foregroundStyle(AeroTheme.muted)
-          .accessibilityHidden(true)
+      LazyVGrid(columns: columns, spacing: 14) {
+        ForEach(Attribute.allCases) { skill in
+          let measurement = rating.snapshot.attributes[skill]
+          let score = measurement?.measured?.displayed
+          let size = min(80, ringSize)
+          NavigationLink {
+            SkillProfile(rating: rating, focus: skill)
+          } label: {
+            VStack(spacing: 5) {
+              AeroRing(progress: Double(score ?? 0) / 99, tint: skill.tint, lineWidth: 5)
+                .frame(width: size, height: size)
+                .overlay {
+                  if let score {
+                    Text(score, format: .number).font(.system(.headline, design: .rounded, weight: .bold)).monospacedDigit()
+                      .lineLimit(1).minimumScaleFactor(0.65).padding(6)
+                  } else {
+                    Image(systemName: skill.symbol).font(.title3.weight(.semibold)).foregroundStyle(skill.tint)
+                  }
+                }
+              Text(skill.title).font(.caption.weight(.semibold))
+              if !rating.snapshot.isComplete, let measurement {
+                Text("\(measurement.scoredDrills)/\(measurement.totalDrills) tested")
+                  .font(.caption2.monospacedDigit()).foregroundStyle(AeroTheme.muted)
+              }
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(.rect)
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(skill.title)
+          .accessibilityValue(score.map { Text("\($0) out of 99") } ?? Text("Not measured"))
+        }
       }
     }
     .aeroCard()
   }
 }
 
-private struct AttributeKeyRow: View {
-  let attribute: Attribute
-  let score: Int?
-  let logged: Int
-  let total: Int
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+private extension Attribute {
+  var symbol: String {
+    switch self {
+    case .passing: "arrow.triangle.2.circlepath"
+    case .shooting: "scope"
+    case .ballControl: "soccerball"
+    case .speed: "bolt.fill"
+    case .weakFoot: "shoeprints.fill"
+    case .physical: "heart.fill"
+    }
+  }
+}
+
+private struct SkillProfile: View {
+  let rating: AeroRating
+  var focus: Attribute?
 
   var body: some View {
-    HStack(alignment: .firstTextBaseline, spacing: 6) {
-      VStack(alignment: .leading, spacing: 3) {
-        Text(attribute.title)
-          .font(.subheadline.weight(.semibold))
-        Text("\(attribute.code) · \(logged)/\(total) logged")
-          .font(.caption.monospacedDigit())
-          .foregroundStyle(AeroTheme.muted)
+    ScrollView {
+      VStack(alignment: .leading, spacing: 16) {
+        if focus == nil, !rating.records.isEmpty { AttributeDiagram(scores: rating.scores).aeroCard() }
+        ForEach(focus.map { [$0] } ?? Attribute.allCases) { skill in
+          VStack(alignment: .leading, spacing: 10) {
+            HStack {
+              Image(systemName: skill.symbol).foregroundStyle(skill.tint).accessibilityHidden(true)
+              Text(skill.title).font(.headline)
+              Spacer()
+              Text(rating.snapshot.attributes[skill]?.measured?.displayed.formatted() ?? "—")
+                .font(.title2.bold().monospacedDigit())
+            }
+            .accessibilityElement(children: .combine)
+            ForEach(DashboardCatalog.byAttribute[skill, default: []]) { drill in
+              Divider()
+              NavigationLink(value: drill.id) {
+                HStack {
+                  Text(drill.title)
+                  Spacer()
+                  if let record = rating.records[drill.id] {
+                    Text("\(drill.formattedResult(record.best)) \(drill.unit)").monospacedDigit()
+                  } else { Text("Assess").foregroundStyle(AeroTheme.accent) }
+                  Image(systemName: "chevron.right").font(.caption).accessibilityHidden(true)
+                }
+                .font(.subheadline)
+                .frame(minHeight: 44).contentShape(.rect)
+              }
+              .buttonStyle(.plain)
+            }
+          }
+          .aeroCard()
+        }
+        Text("Each score averages your measured drill bests on a 0–99 scale. Missing tests don’t count as zero.")
+          .font(.footnote).foregroundStyle(AeroTheme.muted)
       }
-      .fixedSize(horizontal: false, vertical: true)
-      .layoutPriority(1)
-      Spacer(minLength: 0)
-      if let score {
-        Text(score, format: .number)
-          .font(.headline.monospacedDigit())
-          .fixedSize()
-          .contentTransition(reduceMotion ? .identity : .numericText(value: Double(score)))
-          .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: score)
-      } else {
-        Text("—")
-          .font(.headline)
-          .foregroundStyle(AeroTheme.muted)
-      }
+      .padding(AeroTheme.gutter).frame(maxWidth: 560).frame(maxWidth: .infinity)
     }
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(Text(attribute.title))
-    .accessibilityValue(score.map { Text("Score \($0) out of 99. \(logged) of \(total) drills logged.") }
-      ?? Text("Not rated. \(logged) of \(total) drills logged."))
+    .background(AeroTheme.background.ignoresSafeArea())
+    .foregroundStyle(AeroTheme.text)
+    .navigationTitle(focus?.title ?? "Attributes")
+    .navigationBarTitleDisplayMode(.inline)
   }
 }
 

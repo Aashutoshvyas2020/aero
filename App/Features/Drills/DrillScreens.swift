@@ -1,16 +1,23 @@
 import Accessibility
+import Charts
 import SwiftUI
 
 struct DrillsView: View {
   let store: AeroStore
   let transition: Namespace.ID
   @State private var selection: Attribute?
-
-  private static let drillsByAttribute = Dictionary(grouping: DrillDefinition.catalog, by: \.attribute)
+  @State private var searchText = ""
 
   private var visibleDrills: [DrillDefinition] {
-    guard let selection else { return DrillDefinition.catalog }
-    return Self.drillsByAttribute[selection] ?? []
+    let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    return DrillDefinition.catalog.filter { drill in
+      (selection == nil || selection == drill.attribute)
+        && (query.isEmpty
+          || drill.title.localizedStandardContains(query)
+          || drill.attribute.title.localizedStandardContains(query)
+          || drill.equipment.localizedStandardContains(query)
+          || drill.instructions.localizedStandardContains(query))
+    }
   }
 
   var body: some View {
@@ -22,12 +29,21 @@ struct DrillsView: View {
         .listRowSeparator(.hidden)
 
       Section {
-        ForEach(drills) { drill in
-          NavigationLink(value: drill.id) {
-            DrillRow(drill: drill, sessions: sessionsByDrill[drill.id] ?? [])
+        if drills.isEmpty {
+          ContentUnavailableView {
+            Label(searchText.isEmpty ? "No drills in this attribute" : "No matching drills", systemImage: "magnifyingglass")
+          } description: {
+            Text(searchText.isEmpty ? "Choose another attribute." : "Try a different name or attribute.")
           }
-          .matchedTransitionSource(id: drill.id, in: transition)
           .listRowBackground(AeroTheme.background)
+        } else {
+          ForEach(drills) { drill in
+            NavigationLink(value: drill.id) {
+              DrillRow(drill: drill, sessions: sessionsByDrill[drill.id] ?? [])
+            }
+            .matchedTransitionSource(id: drill.id, in: transition)
+            .listRowBackground(AeroTheme.background)
+          }
         }
       } header: {
         Text("\(drills.count) drills")
@@ -42,6 +58,7 @@ struct DrillsView: View {
     .background(AeroTheme.background.ignoresSafeArea())
     .navigationTitle("Drills")
     .navigationBarTitleDisplayMode(.large)
+    .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search drills")
   }
 }
 
@@ -50,6 +67,7 @@ struct DrillDetailView: View {
   let store: AeroStore
 
   @State private var attemptSheet: AttemptSheet?
+  @State private var visionAttempt: AttemptSheet?
   @State private var pendingDeletion: DrillSession?
   @State private var confirmsDeletion = false
   @State private var deleteError: String?
@@ -65,6 +83,7 @@ struct DrillDetailView: View {
         DrillSetupDiagram(drill: drill.id)
         DrillInstructions(equipment: drill.equipment, instructions: drill.instructions)
         DrillSummary(drill: drill, sessions: sessions)
+        DrillPerformanceChart(drill: drill, sessions: sessions)
         DrillHistory(
           drill: drill,
           sessions: sessions,
@@ -78,9 +97,8 @@ struct DrillDetailView: View {
             confirmsDeletion = true
           }
         )
-        if let profile = store.profile,
-           let configuration = AeroRating.configuration(for: profile, asOf: .now),
-           configuration.protocolVersion == drill.protocolVersion,
+        let configuration = RatingConfiguration.observed
+        if configuration.protocolVersion == drill.protocolVersion,
            let benchmark = configuration.drills[drill.id] {
           Divider()
           DrillBenchmarkView(drill: drill, benchmark: benchmark, ages: configuration.benchmarkAges)
@@ -102,19 +120,42 @@ struct DrillDetailView: View {
           .multilineTextAlignment(.center)
           .lineLimit(2)
         }
-        Button {
-          savedAttempt = nil
-          attemptSheet = AttemptSheet()
-        } label: {
-          Label("Log Attempt", systemImage: "plus")
-            .font(.headline)
-            .foregroundStyle(AeroTheme.ink)
-            .frame(maxWidth: .infinity, minHeight: 50)
+        if AeroVisionView.isSupported {
+          Button {
+            savedAttempt = nil
+            visionAttempt = AttemptSheet()
+          } label: {
+            Label("Use camera", systemImage: "camera.fill")
+              .font(.headline)
+              .foregroundStyle(AeroTheme.ink)
+              .frame(maxWidth: .infinity, minHeight: 50)
+          }
+          .buttonStyle(.glassProminent)
+          .buttonBorderShape(.capsule)
+          .tint(AeroTheme.actionFill)
+
+          Button("Log manually", systemImage: "square.and.pencil") {
+            savedAttempt = nil
+            attemptSheet = AttemptSheet()
+          }
+          .font(.subheadline.weight(.semibold))
+          .frame(minHeight: 44)
+          .matchedTransitionSource(id: "logAttempt", in: logTransition)
+        } else {
+          Button {
+            savedAttempt = nil
+            attemptSheet = AttemptSheet()
+          } label: {
+            Label("Log Attempt", systemImage: "plus")
+              .font(.headline)
+              .foregroundStyle(AeroTheme.ink)
+              .frame(maxWidth: .infinity, minHeight: 50)
+          }
+          .buttonStyle(.glassProminent)
+          .buttonBorderShape(.capsule)
+          .tint(AeroTheme.actionFill)
+          .matchedTransitionSource(id: "logAttempt", in: logTransition)
         }
-        .buttonStyle(.glassProminent)
-        .buttonBorderShape(.capsule)
-        .tint(AeroTheme.actionFill)
-        .matchedTransitionSource(id: "logAttempt", in: logTransition)
       }
       .padding(.horizontal, AeroTheme.gutter)
       .padding(.vertical, 10)
@@ -124,13 +165,12 @@ struct DrillDetailView: View {
     .navigationTitle(drill.title)
     .navigationBarTitleDisplayMode(.inline)
     .sensoryFeedback(.success, trigger: savedAttempt) { _, newValue in newValue != nil }
-    .sheet(item: $attemptSheet, onDismiss: {
-      if let savedAttempt {
-        let result = drill.formattedResult(savedAttempt.result)
-        let unit = drill.unit == "s" ? String(localized: "seconds") : drill.unit
-        AccessibilityNotification.Announcement(String(localized: "Attempt saved. Result: \(result) \(unit).")).post()
+    .fullScreenCover(item: $visionAttempt, onDismiss: announceSavedAttempt) { request in
+      AeroVisionView(drill: drill, store: store, id: request.id, combineID: nil) {
+        savedAttempt = $0
       }
-    }) { sheet in
+    }
+    .sheet(item: $attemptSheet, onDismiss: announceSavedAttempt) { sheet in
       let editor = DrillAttemptView(drill: drill, store: store, id: sheet.id, session: sheet.session, locale: locale) {
         savedAttempt = $0
       }
@@ -157,6 +197,13 @@ struct DrillDetailView: View {
     }
   }
 
+  private func announceSavedAttempt() {
+    guard let savedAttempt else { return }
+    let result = drill.formattedResult(savedAttempt.result)
+    let unit = drill.unit == "s" ? String(localized: "seconds") : drill.unit
+    AccessibilityNotification.Announcement(String(localized: "Attempt saved. Result: \(result) \(unit).")).post()
+  }
+
   private struct AttemptSheet: Identifiable {
     let id: UUID
     let session: DrillSession?
@@ -173,16 +220,76 @@ private struct DrillRow: View {
   let sessions: [DrillSession]
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Text(drill.title)
-        .font(.headline)
-      Text(drill.attribute.title)
+    HStack(spacing: 12) {
+      CourseMap(drill: drill.id, progress: 1)
+        .frame(width: 58, height: 48)
+        .padding(8)
+        .background(AeroTheme.ink, in: .rect(cornerRadius: 14))
+        .accessibilityHidden(true)
+
+      VStack(alignment: .leading, spacing: 6) {
+        Text(drill.title)
+          .font(.headline)
+          .foregroundStyle(AeroTheme.text)
+        HStack(spacing: 6) {
+          Text(drill.attribute.code)
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(drill.attribute.tint)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(drill.attribute.tint.opacity(0.14), in: Capsule())
+          Text(drill.attribute.title)
+            .font(.caption)
+            .foregroundStyle(AeroTheme.muted)
+        }
+      }
+      Spacer(minLength: 4)
+      DrillCompactRecords(drill: drill, sessions: sessions)
+    }
+    .padding(.vertical, 6)
+    .accessibilityElement(children: .combine)
+  }
+}
+
+private struct DrillCompactRecords: View {
+  let drill: DrillDefinition
+  let sessions: [DrillSession]
+
+  private var isSprint: Bool { drill.id == .sprint10 || drill.id == .sprint20 }
+
+  var body: some View {
+    VStack(alignment: .trailing, spacing: 4) {
+      if isSprint {
+        ForEach(TimingMethod.allCases) { method in
+          record(for: method)
+        }
+      } else if let best = drill.personalBest(in: sessions) {
+        Text("\(drill.formattedResult(best.result)) \(drill.unit)")
+          .font(.caption.weight(.semibold).monospacedDigit())
+          .foregroundStyle(AeroTheme.text)
+          .accessibilityLabel("Personal best: \(drill.formattedResult(best.result)) \(drill.unit)")
+      } else {
+        Text("No record")
+          .font(.caption)
+          .foregroundStyle(AeroTheme.muted)
+      }
+    }
+    .frame(maxWidth: 116, alignment: .trailing)
+  }
+
+  @ViewBuilder
+  private func record(for method: TimingMethod) -> some View {
+    if let best = drill.personalBest(in: sessions, timingMethod: method) {
+      Text("\(method.abbreviation) \(drill.formattedResult(best.result)) \(drill.unit)")
+        .font(.caption.weight(.semibold).monospacedDigit())
+        .foregroundStyle(AeroTheme.text)
+        .accessibilityLabel("\(method.title) personal best: \(drill.formattedResult(best.result)) \(drill.unit)")
+    } else {
+      Text("\(method.abbreviation) —")
         .font(.caption)
         .foregroundStyle(AeroTheme.muted)
-      DrillBests(drill: drill, sessions: sessions, prominent: false)
+        .accessibilityLabel("\(method.title) personal best not logged")
     }
-    .padding(.vertical, 4)
-    .accessibilityElement(children: .combine)
   }
 }
 
@@ -194,12 +301,24 @@ private struct DrillSummary: View {
     VStack(alignment: .leading, spacing: 10) {
       DrillBests(drill: drill, sessions: sessions, prominent: true)
       Divider()
-      LabeledContent("Attribute") { Text(drill.attribute.title) }
+      LabeledContent {
+        HStack(spacing: 8) {
+          Text(drill.attribute.code)
+            .font(.caption.weight(.bold))
+            .foregroundStyle(drill.attribute.tint)
+            .padding(7)
+            .background(drill.attribute.tint.opacity(0.14), in: Circle())
+          Text(drill.attribute.title)
+        }
+      } label: {
+        Text("Skill")
+      }
       LabeledContent("Logged attempts") {
         Text(sessions.count, format: .number)
           .monospacedDigit()
       }
     }
+    .aeroCard()
   }
 }
 
@@ -320,6 +439,83 @@ private struct DrillInstructions: View {
       Text(instructions)
         .font(.subheadline)
     }
+    .aeroCard()
+  }
+}
+
+private struct DrillPerformanceChart: View {
+  let drill: DrillDefinition
+  let sessions: [DrillSession]
+
+  private var isSprint: Bool { drill.id == .sprint10 || drill.id == .sprint20 }
+
+  var body: some View {
+    let measuredSessions = sessions.filter { $0.protocolVersion == drill.protocolVersion }.reversed()
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Measured history")
+        .font(.title2.weight(.semibold))
+        .accessibilityAddTraits(.isHeader)
+
+      if measuredSessions.isEmpty {
+        Label("Log an attempt to start your history.", systemImage: "chart.xyaxis.line")
+          .font(.subheadline)
+          .foregroundStyle(AeroTheme.muted)
+          .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
+      } else {
+        if drill.id == .coneSlalom || drill.id == .weakFootSlalom {
+          Text("Best run, adjusted for cone touches")
+            .font(.footnote)
+            .foregroundStyle(AeroTheme.muted)
+        }
+        Chart(measuredSessions) { session in
+          let result = session.result
+          if let method = session.timingMethod {
+            LineMark(
+              x: .value("Date", session.performedAt),
+              y: .value(drill.unit, result),
+              series: .value("Timing method", method.title)
+            )
+            .symbol(.circle)
+            .foregroundStyle(by: .value("Timing method", method.title))
+            .accessibilityLabel("\(method.title), \(session.performedAt, format: .dateTime.month(.abbreviated).day().year())")
+            .accessibilityValue("\(drill.formattedResult(result)) \(drill.unit)")
+          } else {
+            LineMark(
+              x: .value("Date", session.performedAt),
+              y: .value(drill.unit, result)
+            )
+            .symbol(.circle)
+            .foregroundStyle(AeroTheme.accent)
+            .accessibilityLabel("\(session.performedAt, format: .dateTime.month(.abbreviated).day().year())")
+            .accessibilityValue("\(drill.formattedResult(result)) \(drill.unit)")
+          }
+        }
+        .chartForegroundStyleScale([
+          TimingMethod.handTimed.title: AeroTheme.actionFill,
+          TimingMethod.electronic.title: AeroTheme.muted,
+          TimingMethod.video.title: AeroTheme.accent
+        ])
+        .chartLegend(isSprint ? .visible : .hidden)
+        .chartXAxis {
+          AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+            AxisGridLine()
+            AxisValueLabel(format: .dateTime.month(.abbreviated).day())
+          }
+        }
+        .chartYAxis {
+          AxisMarks { _ in
+            AxisGridLine()
+            AxisValueLabel(format: FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...2)))
+          }
+        }
+        .chartYScale(domain: .automatic(includesZero: false))
+        .chartYAxisLabel(drill.unit)
+        .frame(height: 190)
+        .accessibilityLabel("Measured history")
+        .accessibilityValue("\(measuredSessions.count) recorded attempts")
+      }
+    }
+    .aeroCard()
   }
 }
 
@@ -359,6 +555,15 @@ private struct DrillHistory: View {
                 .font(.footnote)
                 .foregroundStyle(AeroTheme.muted)
             }
+            if let version = session.visionVersion {
+              Text("Reviewed in Aero Vision v\(version)")
+                .font(.footnote)
+                .foregroundStyle(AeroTheme.muted)
+            } else if session.timingMethod == .video {
+              Text("Manually edited · Video timing")
+                .font(.footnote)
+                .foregroundStyle(AeroTheme.muted)
+            }
             if !session.notes.isEmpty {
               Text(session.notes)
                 .font(.subheadline)
@@ -391,5 +596,6 @@ private struct DrillHistory: View {
         }
       }
     }
+    .aeroCard()
   }
 }
